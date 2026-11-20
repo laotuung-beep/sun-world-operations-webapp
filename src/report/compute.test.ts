@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import type { Entry } from '../entries/model';
+import { minutesToHHMM, type Entry } from '../entries/model';
 import { MANGS } from '../config';
-import { EMPTY_META, FREE_GATE_FORMULA_START_DATE, buildMatrix, computeFreeGate, legacySheetsPayload, lineTotal, matrixTotal, reportMetrics, resolveFreeGate } from './compute';
+import { EMPTY_META, FREE_GATE_FORMULA_START_DATE, buildMatrix, computeFreeGate, emptyMatrix, legacySheetsPayload, lineTotal, matrixTotal, reportMetrics, resolveFreeGate } from './compute';
 
 function entry(p: Partial<Entry>): Entry {
   return {
@@ -120,5 +120,61 @@ describe('legacySheetsPayload', () => {
     expect(p.metrics.mang1Summary.mangName).toBe('Alpine Coaster 1 (Line 1, Line 2)');
     expect(p.metrics.mang1Summary.openTime).toBe('00:00');
     expect(p.report.status).toBe('closed');
+  });
+});
+
+describe('R2: reportMetrics Dừng vận hành & Giờ chạy Máng business rules', () => {
+  const m = emptyMatrix();
+
+  it('computes Giờ chạy Máng = close - open - Dừng vận hành (HH:mm) across all categories and line scopes', () => {
+    const r = reportMetrics(m, EMPTY_META, {
+      // Máng 1: 08:45–18:30 (585m). 1-line Bảo trì (30m) + 1-line Lỗi kỹ thuật (20m) NOT subtracted; 2-line Bảo trì (15m) + Sự cố KH (10m) subtracted -> 585 - 25 = 560m (09:20)
+      1: {
+        openTime: '08:45',
+        closeTime: '18:30',
+        pausedMinutes: 25,
+        pauseLogs: [
+          { id: '1', category: 'maintenance', lineScope: 'line1', startTime: '09:00', endTime: '09:30', durationMinutes: 30, note: '' },
+          { id: '2', category: 'technical', lineScope: 'line2', startTime: '10:00', endTime: '10:20', durationMinutes: 20, note: '' },
+          { id: '3', category: 'maintenance', lineScope: 'both', startTime: '11:00', endTime: '11:15', durationMinutes: 15, note: '' },
+          { id: '4', category: 'customer', startTime: '12:00', endTime: '12:10', durationMinutes: 10, note: '' },
+        ],
+      },
+      // Máng 2: 08:30–17:00 (510m). Dông sét (20m) + Sương mù (15m) + Mưa lớn (25m) -> 510 - 60 = 450m (07:30)
+      2: {
+        openTime: '08:30',
+        closeTime: '17:00',
+        pausedMinutes: 60,
+        pauseLogs: [
+          { id: '5', category: 'lightning', startTime: '13:00', endTime: '13:20', durationMinutes: 20, note: '' },
+          { id: '6', category: 'fog', startTime: '14:00', endTime: '14:15', durationMinutes: 15, note: '' },
+          { id: '7', category: 'rain', startTime: '15:00', endTime: '15:25', durationMinutes: 25, note: '' },
+        ],
+      },
+      // Máng 3: 10:00–19:00 (540m). 2-line Lỗi kỹ thuật (40m) overlapping Mưa lớn (10:10-10:30, 20m) -> union 40m -> 540 - 40 = 500m (08:20)
+      3: {
+        openTime: '10:00',
+        closeTime: '19:00',
+        pausedMinutes: 40,
+        pauseLogs: [
+          { id: '8', category: 'technical', lineScope: 'both', startTime: '10:05', endTime: '10:45', durationMinutes: 40, note: '' },
+          { id: '9', category: 'rain', startTime: '10:10', endTime: '10:30', durationMinutes: 20, note: '' },
+        ],
+      },
+    });
+
+    expect(minutesToHHMM(r.mangs[0]!.runMinutes)).toBe('09:20');
+    expect(minutesToHHMM(r.mangs[1]!.runMinutes)).toBe('07:30');
+    expect(minutesToHHMM(r.mangs[2]!.runMinutes)).toBe('08:20');
+  });
+
+  it('uses pausedMinutes fallback only when pauseLogs is undefined, not when pauseLogs is []', () => {
+    const r = reportMetrics(m, EMPTY_META, {
+      1: { openTime: '08:30', closeTime: '17:00', pausedMinutes: 30 },
+      2: { openTime: '08:30', closeTime: '17:00', pausedMinutes: 30, pauseLogs: [] },
+    });
+
+    expect(minutesToHHMM(r.mangs[0]!.runMinutes)).toBe('08:00');
+    expect(minutesToHHMM(r.mangs[1]!.runMinutes)).toBe('08:30');
   });
 });

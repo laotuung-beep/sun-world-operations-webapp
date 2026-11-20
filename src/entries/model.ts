@@ -137,11 +137,21 @@ export function normalizeHHMM(raw: string): string | null {
   return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
 }
 
+const STRICT_24H_TIME_RE = /^([01]?\d|2[0-3]):([0-5]\d)$/;
+
+function parseStrict24hMinutes(raw: unknown): number | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  const m = STRICT_24H_TIME_RE.exec(trimmed);
+  if (!m) return null;
+  return Number(m[1]) * 60 + Number(m[2]);
+}
+
 /** Thời gian chạy máng (phút) = giờ đóng − giờ mở − phút tạm dừng. 0 khi máng nghỉ. null khi chưa đủ giờ mở / đóng. */
 export function runMinutes(openTime: string, closeTime: string, pausedMinutes: number): number | null {
-  if (!openTime || !closeTime) return null;
-  const openMin = hhmmToMinutes(openTime);
-  const closeMin = hhmmToMinutes(closeTime);
+  const openMin = parseStrict24hMinutes(openTime);
+  const closeMin = parseStrict24hMinutes(closeTime);
+  if (openMin === null || closeMin === null) return null;
   if (openMin === 0 && closeMin === 0) return 0;
   const span = closeMin - openMin;
   if (span <= 0) return null;
@@ -355,19 +365,37 @@ export function calculateCoasterDowntime(
   let totalLoggedMinutes = 0;
 
   for (const r of records) {
-    let sMin = hhmmToMinutes(finalizeSmartTime24h(r.startTime) || r.startTime);
-    let eMin = hhmmToMinutes(finalizeSmartTime24h(r.endTime) || r.endTime);
+    const parsedStart = parseStrict24hMinutes(r.startTime);
+    const parsedEnd = parseStrict24hMinutes(r.endTime);
+    const rawDur = Number(r.durationMinutes);
+    const explicitDur = Number.isFinite(rawDur) && rawDur > 0 ? Math.round(rawDur) : 0;
 
-    if (eMin <= sMin && r.durationMinutes > 0) {
-      if (r.startTime) {
-        eMin = Math.min(1440, sMin + Math.round(Number(r.durationMinutes) || 0));
-      } else if (r.endTime) {
-        sMin = Math.max(0, eMin - Math.round(Number(r.durationMinutes) || 0));
-      }
+    let sMin: number;
+    let eMin: number;
+    let loggedDur: number;
+
+    if (parsedStart !== null && parsedEnd !== null && parsedEnd > parsedStart) {
+      sMin = parsedStart;
+      eMin = parsedEnd;
+      loggedDur = eMin - sMin;
+    } else if (parsedStart !== null) {
+      if (explicitDur <= 0) continue;
+      sMin = parsedStart;
+      eMin = Math.min(1440, sMin + explicitDur);
+      loggedDur = explicitDur;
+    } else if (parsedEnd !== null) {
+      if (explicitDur <= 0) continue;
+      eMin = parsedEnd;
+      sMin = Math.max(0, eMin - explicitDur);
+      loggedDur = explicitDur;
+    } else {
+      if (explicitDur <= 0) continue;
+      sMin = 0;
+      eMin = Math.min(1440, explicitDur);
+      loggedDur = explicitDur;
     }
 
-    const dur = eMin > sMin ? eMin - sMin : Math.max(0, Math.round(Number(r.durationMinutes) || 0));
-    totalLoggedMinutes += dur;
+    totalLoggedMinutes += loggedDur;
 
     if (eMin <= sMin) continue;
 

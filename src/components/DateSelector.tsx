@@ -1,7 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import {
   Calendar as CalendarIcon,
-  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Sparkles,
@@ -165,10 +164,6 @@ export function DateSelector({ date, onChange, savedDates = [] }: DateSelectorPr
             Hôm nay
           </span>
         )}
-
-        <ChevronDown
-          className={`w-3.5 h-3.5 text-slate-400 transition-transform duration-200 ${isOpen ? 'rotate-180' : ''}`}
-        />
       </button>
 
       {/* POPOVER LỊCH CHỌN NGÀY NGUYÊN BẢN */}

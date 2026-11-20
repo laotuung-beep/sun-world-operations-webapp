@@ -86,7 +86,7 @@ export function useSchedules(date: string): Schedules {
             openTime: v.openTime ?? '',
             closeTime: v.closeTime ?? '',
             pausedMinutes: v.pausedMinutes ?? 0,
-            pauseLogs: Array.isArray(v.pauseLogs) ? (v.pauseLogs as PauseRecord[]) : [],
+            pauseLogs: Array.isArray(v.pauseLogs) ? (v.pauseLogs as PauseRecord[]) : undefined,
           };
         }
         setSchedules(out);
@@ -486,13 +486,15 @@ export async function fetchAllEnteredDays(currentLivePayload?: DaySyncPayload): 
           openTime: v.openTime ?? '',
           closeTime: v.closeTime ?? '',
           pausedMinutes: v.pausedMinutes ?? 0,
-          pauseLogs: Array.isArray(v.pauseLogs) ? (v.pauseLogs as PauseRecord[]) : [],
+          pauseLogs: Array.isArray(v.pauseLogs) ? (v.pauseLogs as PauseRecord[]) : undefined,
         };
       }
 
       const hasEntries = entries.length > 0;
       const hasMeta = dayMeta.cableCarVisitors > 0 || dayMeta.paidGateVisitors > 0 || dayMeta.counterRevenue > 0;
-      const hasSchedules = Object.values(schedules).some((s) => s.openTime || s.closeTime || s.pausedMinutes > 0);
+      const hasSchedules = Object.values(schedules).some(
+        (s) => s.openTime || s.closeTime || s.pausedMinutes > 0 || (s.pauseLogs?.length ?? 0) > 0,
+      );
       const isClosed = rawDay.closed === true;
       const isBaseline = dStr === '2026-11-06' || dStr === '2026-11-07' || dStr === '2026-11-09';
 

@@ -1,11 +1,11 @@
-import { GrowthBadge, type GrowthData } from './GrowthBadge';
+﻿import { GrowthBadge, type GrowthData } from './GrowthBadge';
 
 const fmt = new Intl.NumberFormat('vi-VN');
 
 export interface OperationalKpiCardProps {
   passengers: number;
   passengersGrowth: GrowthData;
-  activeLinesCount: number;
+  activeMangCount: number;
   conversionRate: number;
   conversionGrowth: GrowthData;
   cableCarVisitors: number;
@@ -14,13 +14,13 @@ export interface OperationalKpiCardProps {
 /**
  * OperationalKpiCard:
  * Symmetrical 2-column executive KPI card:
- * - Col 1: KHÁCH CHƠI MÁNG (Growth badge, big count, "● X tuyến vận hành")
+ * - Col 1: KHÁCH CHƠI MÁNG (Growth badge, big count, "● X Máng vận hành")
  * - Col 2: TỶ LỆ CHƠI / CÁP (Growth badge, big percentage, visual red progress bar, "X chơi / Y cáp")
  */
 export function OperationalKpiCard({
   passengers,
   passengersGrowth,
-  activeLinesCount,
+  activeMangCount,
   conversionRate,
   conversionGrowth,
   cableCarVisitors,
@@ -48,7 +48,7 @@ export function OperationalKpiCard({
           </div>
           <div className="text-[11px] sm:text-xs font-medium text-[#6B7280] flex items-center gap-1.5 mt-2.5 sm:mt-3">
             <span className="w-2 h-2 rounded-full bg-[#16A34A] shrink-0" />
-            <span className="truncate">{activeLinesCount} tuyến vận hành</span>
+            <span className="truncate">{activeMangCount} Máng vận hành</span>
           </div>
         </div>
 
@@ -82,3 +82,4 @@ export function OperationalKpiCard({
     </div>
   );
 }
+

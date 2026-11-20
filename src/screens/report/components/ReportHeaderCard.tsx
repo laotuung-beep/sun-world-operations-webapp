@@ -1,68 +1,57 @@
-import { LoaderCircle, TrendingUp } from 'lucide-react';
+import { LoaderCircle, Lock, LockOpen, TrendingUp } from 'lucide-react';
 
 export interface ReportHeaderCardProps {
   date: string;
-  onShareReport: () => void;
-  onExportExcel: () => void;
-  busy: 'close' | 'excel' | 'image' | null;
-  showMondayExportAlert?: boolean;
+  closed: boolean;
+  /** Cho phép bấm biểu tượng để chốt / mở lại ngày (theo phân quyền canReopenDay). */
+  canToggleClose: boolean;
+  busyClose: boolean;
+  onToggleClose: () => void;
 }
 
 /**
- * ReportHeaderCard:
- * - Red square icon badge with white TrendingUp arrow
- * - Title "BÁO CÁO VẬN HÀNH" + Subtitle "Ngày DD/MM/YYYY"
- * - Primary red button "Gửi báo cáo"
- * - Secondary bordered button "Xuất Excel"
+ * ReportHeaderCard (tinh gọn để ảnh gửi báo cáo sạch sẽ):
+ * - Biểu tượng báo cáo đỏ đồng thời là nút Chốt ngày / Mở lại ngày (huy hiệu khóa ở góc, không xuất hiện trong ảnh chụp).
+ * - Tiêu đề "BÁO CÁO VẬN HÀNH" + "Ngày DD/MM/YYYY".
+ * - Hành động Gửi báo cáo / Xuất Excel nằm ở menu trên thanh Header.
  */
-export function ReportHeaderCard({
-  date,
-  onShareReport,
-  onExportExcel,
-  busy,
-  showMondayExportAlert = false,
-}: ReportHeaderCardProps) {
+export function ReportHeaderCard({ date, closed, canToggleClose, busyClose, onToggleClose }: ReportHeaderCardProps) {
   const [y, mo, d] = date.split('-');
+  const hint = closed ? 'Đã chốt ngày — bấm để mở lại' : 'Bấm để chốt ngày';
 
   return (
-    <div className="bg-white rounded-2xl border border-[#E5E7EB] p-3.5 sm:p-4.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
-      <div className="flex items-center gap-3">
-        <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-xl bg-[#D71920] text-white flex items-center justify-center shrink-0 shadow-xs">
-          <TrendingUp className="w-5 h-5 sm:w-6 sm:h-6 stroke-[2.5]" />
-        </div>
-        <div>
-          <h1 className="text-sm sm:text-base font-extrabold uppercase tracking-tight text-[#20242B] leading-tight">
-            BÁO CÁO VẬN HÀNH
-          </h1>
-          <p className="text-xs sm:text-sm font-medium text-[#64748B] mt-0.5">
-            Ngày {d}/{mo}/{y}
-          </p>
-        </div>
-      </div>
-
-      <div className="flex items-center gap-2 self-end sm:self-auto">
-        <button
-          type="button"
-          onClick={onShareReport}
-          disabled={busy === 'image'}
-          className="h-9 sm:h-10 px-4 rounded-xl font-bold text-xs sm:text-sm inline-flex items-center justify-center gap-1.5 active:scale-[0.98] bg-[#D71920] hover:bg-[#b9151b] text-white shadow-xs transition-all disabled:opacity-60 cursor-pointer"
-        >
-          {busy === 'image' && <LoaderCircle className="w-3.5 h-3.5 animate-spin" />}
-          <span>Gửi báo cáo</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={onExportExcel}
-          disabled={busy === 'excel'}
-          title="Xuất file Excel Bao_Cao_van_hanh_Mang_Truot.xlsx"
-          className={`h-9 sm:h-10 px-3.5 sm:px-4 rounded-xl font-semibold text-xs sm:text-sm inline-flex items-center justify-center gap-1.5 active:scale-[0.98] bg-white hover:bg-[#F5F6F8] text-[#20242B] border border-[#E5E7EB] shadow-2xs transition-all disabled:opacity-60 cursor-pointer ${
-            showMondayExportAlert ? 'ring-2 ring-emerald-500 border-emerald-500 bg-emerald-50/50' : ''
+    <div className="bg-white rounded-2xl border border-[#E5E7EB] p-3.5 sm:p-4 flex items-center gap-3 shadow-xs">
+      <button
+        type="button"
+        onClick={onToggleClose}
+        disabled={busyClose || !canToggleClose}
+        title={canToggleClose ? hint : closed ? 'Đã chốt ngày' : hint}
+        aria-label={hint}
+        className="relative w-11 h-11 sm:w-12 sm:h-12 rounded-xl bg-[#D71920] text-white flex items-center justify-center shrink-0 shadow-xs active:scale-95 transition disabled:cursor-default cursor-pointer"
+      >
+        <TrendingUp className="w-5 h-5 sm:w-6 sm:h-6 stroke-[2.5]" />
+        <span
+          data-no-capture
+          className={`absolute -bottom-1.5 -right-1.5 w-5 h-5 rounded-full border-2 border-white flex items-center justify-center ${
+            closed ? 'bg-slate-900 text-white' : 'bg-emerald-500 text-white'
           }`}
         >
-          {busy === 'excel' && <LoaderCircle className="w-3.5 h-3.5 animate-spin" />}
-          <span>Xuất Excel</span>
-        </button>
+          {busyClose ? (
+            <LoaderCircle className="w-2.5 h-2.5 animate-spin" />
+          ) : closed ? (
+            <Lock className="w-2.5 h-2.5" strokeWidth={3} />
+          ) : (
+            <LockOpen className="w-2.5 h-2.5" strokeWidth={3} />
+          )}
+        </span>
+      </button>
+      <div className="min-w-0">
+        <h1 className="text-sm sm:text-base font-extrabold uppercase tracking-tight text-[#20242B] leading-tight">
+          BÁO CÁO VẬN HÀNH
+        </h1>
+        <p className="text-xs sm:text-sm font-medium text-[#64748B] mt-0.5">
+          Ngày {d}/{mo}/{y}
+        </p>
       </div>
     </div>
   );

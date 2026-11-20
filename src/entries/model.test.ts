@@ -132,9 +132,21 @@ describe('runMinutes', () => {
     expect(formatDuration(95)).toBe('1 giờ 35 phút');
     expect(formatDuration(40)).toBe('40 phút');
   });
-  it('needs both times in order', () => {
+  it('needs both times in order and rejects out-of-range or malformed times', () => {
     expect(runMinutes('08:30', '', 0)).toBeNull();
     expect(runMinutes('19:00', '08:30', 0)).toBeNull();
+    expect(runMinutes('invalid', '17:00', 0)).toBeNull();
+    expect(runMinutes('08:30', 'invalid', 0)).toBeNull();
+    expect(runMinutes('08:30', '25:00', 0)).toBeNull();
+    expect(runMinutes('25:00', '26:00', 0)).toBeNull();
+    expect(runMinutes('08:99', '17:00', 0)).toBeNull();
+    expect(runMinutes('08:30', '08:99', 0)).toBeNull();
+    expect(runMinutes('-1:00', '08:00', 0)).toBeNull();
+    expect(runMinutes('0830', '1700', 0)).toBeNull();
+    expect(runMinutes('08', '17', 0)).toBeNull();
+    expect(runMinutes('08:30:99', '17:00', 0)).toBeNull();
+    expect(runMinutes('8:30', '17:00', 0)).toBe(510);
+    expect(runMinutes('00:00', '00:00', 0)).toBe(0);
   });
 });
 
@@ -395,6 +407,84 @@ describe('calculateCoasterDowntime & downtime interval engine (R2)', () => {
       { id: '6', category: 'technical', lineScope: 'line6', startTime: '09:30', endTime: '10:30', durationMinutes: 60, note: '' },
     ];
     expect(calculateCoasterDowntime(3, recM3).lineOverlapMinutes).toBe(30);
+  });
+
+  it('falls back to durationMinutes when startTime or endTime is missing', () => {
+    const missingStart: PauseRecord[] = [
+      { id: 'ms1', category: 'rain', startTime: '', endTime: '10:30', durationMinutes: 30, note: '' },
+    ];
+    const resStart = calculateCoasterDowntime(1, missingStart);
+    expect(resStart.coasterDowntimeMinutes).toBe(30);
+    expect(resStart.generalDowntimeMinutes).toBe(30);
+    expect(resStart.totalLoggedMinutes).toBe(30);
+
+    const missingEnd: PauseRecord[] = [
+      { id: 'me1', category: 'fog', startTime: '09:00', endTime: '', durationMinutes: 25, note: '' },
+    ];
+    const resEnd = calculateCoasterDowntime(1, missingEnd);
+    expect(resEnd.coasterDowntimeMinutes).toBe(25);
+    expect(resEnd.generalDowntimeMinutes).toBe(25);
+    expect(resEnd.totalLoggedMinutes).toBe(25);
+  });
+
+  it('handles zero/NaN duration with missing startTime and double-invalid/empty times safely', () => {
+    // Missing startTime with durationMinutes <= 0 or NaN must NOT count 00:00..endTime phantom minutes
+    const zeroDurMissingStart: PauseRecord[] = [
+      { id: 'z1', category: 'rain', startTime: '', endTime: '10:30', durationMinutes: 0, note: '' },
+      { id: 'z2', category: 'rain', startTime: '', endTime: '10:30', durationMinutes: Number.NaN, note: '' },
+    ];
+    expect(calculateCoasterDowntime(1, zeroDurMissingStart)).toEqual({
+      coasterDowntimeMinutes: 0,
+      lineOverlapMinutes: 0,
+      generalDowntimeMinutes: 0,
+      line1Minutes: 0,
+      line2Minutes: 0,
+      totalLoggedMinutes: 0,
+    });
+
+    // Both times invalid or empty with durationMinutes: 30 (weather -> counted in coaster & general)
+    const bothInvalid: PauseRecord[] = [
+      { id: 'bi1', category: 'rain', startTime: 'invalid', endTime: 'invalid', durationMinutes: 30, note: '' },
+    ];
+    expect(calculateCoasterDowntime(1, bothInvalid)).toEqual({
+      coasterDowntimeMinutes: 30,
+      lineOverlapMinutes: 0,
+      generalDowntimeMinutes: 30,
+      line1Minutes: 0,
+      line2Minutes: 0,
+      totalLoggedMinutes: 30,
+    });
+
+    const bothEmpty: PauseRecord[] = [
+      { id: 'be1', category: 'rain', startTime: '', endTime: '', durationMinutes: 30, note: '' },
+    ];
+    expect(calculateCoasterDowntime(1, bothEmpty)).toEqual({
+      coasterDowntimeMinutes: 30,
+      lineOverlapMinutes: 0,
+      generalDowntimeMinutes: 30,
+      line1Minutes: 0,
+      line2Minutes: 0,
+      totalLoggedMinutes: 30,
+    });
+
+    // 1-line missing both times + durationMinutes: 30 -> 0 coaster downtime, 30 logged & line1Minutes
+    const singleLineMissingBoth: PauseRecord[] = [
+      { id: 'sl1', category: 'maintenance', lineScope: 'line1', startTime: '', endTime: '', durationMinutes: 30, note: '' },
+    ];
+    expect(calculateCoasterDowntime(1, singleLineMissingBoth)).toEqual({
+      coasterDowntimeMinutes: 0,
+      lineOverlapMinutes: 0,
+      generalDowntimeMinutes: 0,
+      line1Minutes: 30,
+      line2Minutes: 0,
+      totalLoggedMinutes: 30,
+    });
+
+    // Malformed strings like '25:00' or '08:99' fall back strictly rather than clamping to 23:00/08:59
+    const malformedTimes: PauseRecord[] = [
+      { id: 'mf1', category: 'rain', startTime: '25:00', endTime: '10:30', durationMinutes: 30, note: '' },
+    ];
+    expect(calculateCoasterDowntime(1, malformedTimes).coasterDowntimeMinutes).toBe(30);
   });
 });
 

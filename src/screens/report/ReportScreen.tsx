@@ -1,17 +1,10 @@
-import { useMemo, useRef, useState } from 'react';
-import {
-  BellRing,
-  Download,
-  LoaderCircle,
-  Lock,
-  LockOpen,
-  TriangleAlert,
-} from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { BellRing, Download, LoaderCircle } from 'lucide-react';
 import { toast } from 'sonner';
 import { MANGS } from '../../config';
 import { useActor, useAuth } from '../../auth/AuthProvider';
 import { canManageUsers, canReopenDay } from '../../auth/access';
-import { clockVN } from '../../time';
+import { REPORT_EXPORT_EVENT, REPORT_SHARE_EVENT } from '../../components/ReportActionsMenu';
 import { useDayEntries, writeErrorMessage } from '../../entries/api';
 import { isActive, minutesToHHMM, sumPauseRecordsMinutes } from '../../entries/model';
 import {
@@ -29,7 +22,7 @@ import {
   useSchedules,
   useSheetsWebhook,
 } from '../../report/api';
-import { DRIVE_FILE_NAME, DRIVE_FOLDER_URL } from '../../report/driveWorkbook';
+import { DRIVE_FILE_NAME } from '../../report/driveWorkbook';
 import { ReportHeaderCard } from './components/ReportHeaderCard';
 import { RevenueHeroCard } from './components/RevenueHeroCard';
 import { OperationalKpiCard } from './components/OperationalKpiCard';
@@ -48,12 +41,12 @@ const hhmm = (min: number | null) =>
  */
 export function ReportScreen({
   date,
-  onGoMatrix,
   showMondayExportAlert = false,
   onMondayExportCompleted,
 }: {
   date: string;
-  onGoMatrix: () => void;
+  /** Giữ để tương thích với App.tsx (không còn banner phiếu chờ duyệt). */
+  onGoMatrix?: () => void;
   showMondayExportAlert?: boolean;
   onMondayExportCompleted?: () => void;
 }) {
@@ -111,11 +104,25 @@ export function ReportScreen({
     currentConversionRate: displayConversionRate,
   });
 
-  const activeLinesCount = useMemo(() => {
-    if (!metrics) return 3;
-    const active = metrics.mangs.filter((m) => m.totals.rides > 0 || (m.runMinutes ?? 0) > 0);
-    return active.length > 0 ? active.length : 3;
+  const activeMangCount = useMemo(() => {
+    if (!metrics) return 0;
+    const byTimes = metrics.mangs.filter((m) => !!m.schedule?.openTime && !!m.schedule?.closeTime || (m.runMinutes ?? 0) > 0);
+    if (byTimes.length > 0) return byTimes.length;
+    return metrics.mangs.filter((m) => m.totals.rides > 0).length;
   }, [metrics]);
+
+  // Menu trên thanh Header (Gửi báo cáo / Xuất Excel) gọi vào các hàm mới nhất qua ref
+  const actionsRef = useRef<{ image: () => void; excel: () => void }>({ image: () => {}, excel: () => {} });
+  useEffect(() => {
+    const onShare = () => actionsRef.current.image();
+    const onExport = () => actionsRef.current.excel();
+    window.addEventListener(REPORT_SHARE_EVENT, onShare);
+    window.addEventListener(REPORT_EXPORT_EVENT, onExport);
+    return () => {
+      window.removeEventListener(REPORT_SHARE_EVENT, onShare);
+      window.removeEventListener(REPORT_EXPORT_EVENT, onExport);
+    };
+  }, []);
 
   if (!day || !metrics || !meta || entries === null) {
     return (
@@ -192,6 +199,8 @@ export function ReportScreen({
       toast.success(`Đã xuất dữ liệu (${DRIVE_FILE_NAME}) về máy.`);
     });
 
+  actionsRef.current = { image, excel };
+
   return (
     <div className="max-w-4xl mx-auto space-y-3.5 pb-16">
       {/* Alert banner Thứ 2 hàng tuần (Admin) */}
@@ -210,7 +219,7 @@ export function ReportScreen({
                 Thông báo Thứ 2 hàng tuần (Admin): Tải file báo cáo về máy
               </p>
               <p className="text-[11px] font-medium text-emerald-800 mt-0.5 leading-snug">
-                Nhấn nút <strong>Xuất Excel</strong> để tải file <strong>{DRIVE_FILE_NAME}</strong> (đồng bộ từ Folder Web App VHMT) về máy lưu trữ định kỳ đầu tuần.
+                Nhấn biểu tượng chia sẻ trên thanh trên → <strong>Xuất Excel</strong>, hoặc nút bên cạnh, để tải file <strong>{DRIVE_FILE_NAME}</strong> (đồng bộ từ Folder Web App VHMT) về máy lưu trữ định kỳ đầu tuần.
               </p>
             </div>
           </div>
@@ -226,67 +235,15 @@ export function ReportScreen({
         </div>
       )}
 
-      {/* Thanh tiện ích quản trị: Chốt ngày, Realtime Drive Sync status, Drive link */}
-      <div data-no-print data-no-capture className="flex items-center justify-between gap-2 flex-wrap px-1">
-        <div className="flex items-center gap-2 flex-wrap">
-          <button
-            type="button"
-            onClick={toggleClose}
-            disabled={busy === 'close' || (closed && !canReopenDay(access!))}
-            className={`h-9 px-3.5 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 active:scale-[0.98] disabled:opacity-50 cursor-pointer shadow-2xs transition-all ${
-              closed ? 'bg-white border border-[#E5E7EB] text-slate-700 hover:bg-[#F5F6F8]' : 'bg-slate-900 text-white hover:bg-black'
-            }`}
-          >
-            {busy === 'close' ? (
-              <LoaderCircle className="w-3.5 h-3.5 animate-spin" />
-            ) : closed ? (
-              <LockOpen className="w-3.5 h-3.5" />
-            ) : (
-              <Lock className="w-3.5 h-3.5" />
-            )}
-            {closed ? 'Mở lại ngày' : 'Chốt ngày'}
-          </button>
-          {day.sheetsSyncedAt && (
-            <p className="text-[11px] text-slate-500 font-medium">
-              Đã đồng bộ Drive lúc {clockVN(day.sheetsSyncedAt)}.
-            </p>
-          )}
-        </div>
-        {isAdmin && (
-          <a
-            href={DRIVE_FOLDER_URL}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="text-[11px] font-semibold text-emerald-700 hover:text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-xl px-2.5 py-1.5 inline-flex items-center gap-1.5 shadow-2xs transition-colors"
-            title="Chỉ lưu trữ duy nhất tại Folder Web App VHMT trên Google Drive"
-          >
-            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-            <span>Google Drive: Web App VHMT (Realtime)</span>
-          </a>
-        )}
-      </div>
-
-      {pendingCount > 0 && (
-        <button
-          data-no-print
-          data-no-capture
-          type="button"
-          onClick={onGoMatrix}
-          className="w-full text-left flex items-center gap-2 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 px-3 py-2.5 text-xs font-semibold cursor-pointer"
-        >
-          <TriangleAlert className="w-4 h-4 shrink-0" /> Còn {pendingCount} phiếu chờ duyệt, chưa tính vào báo cáo. Bấm để sang Ma Trận Giờ duyệt.
-        </button>
-      )}
-
       {/* Khối được chụp gửi Viber (Executive Report View) */}
       <div ref={captureRef} className="space-y-3 sm:space-y-3.5">
-        {/* TẦNG 0: BÁO CÁO VẬN HÀNH HEADER CARD */}
+        {/* TẦNG 0: BÁO CÁO VẬN HÀNH HEADER CARD (biểu tượng = nút Chốt / Mở lại ngày) */}
         <ReportHeaderCard
           date={date}
-          onShareReport={image}
-          onExportExcel={excel}
-          busy={busy}
-          showMondayExportAlert={showMondayExportAlert}
+          closed={closed}
+          canToggleClose={!closed || canReopenDay(access!)}
+          busyClose={busy === 'close'}
+          onToggleClose={toggleClose}
         />
 
         {/* TẦNG 1: DOANH THU PREMIER RED HERO CARD */}
@@ -296,7 +253,7 @@ export function ReportScreen({
         <OperationalKpiCard
           passengers={displayTotalPassengers}
           passengersGrowth={passengersGrowth}
-          activeLinesCount={activeLinesCount}
+          activeMangCount={activeMangCount}
           conversionRate={displayConversionRate}
           conversionGrowth={conversionGrowth}
           cableCarVisitors={meta.cableCarVisitors}
@@ -379,3 +336,4 @@ export function ReportScreen({
     </div>
   );
 }
+

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { LoaderCircle, Pen, X } from 'lucide-react';
+import { CableCar, Gift, LoaderCircle, Moon, Pen, Ticket, X, type LucideIcon } from 'lucide-react';
 import { toast } from 'sonner';
 import { useActor } from '../../../auth/AuthProvider';
 import { writeErrorMessage } from '../../../entries/api';
@@ -12,6 +12,13 @@ import {
 import { saveMeta } from '../../../report/api';
 
 const fmt = new Intl.NumberFormat('vi-VN');
+
+const CARDS: { key: 'cableCarVisitors' | 'paidGateVisitors' | 'freeGateVisitors' | 'nightComboVisitors'; label: string; icon: LucideIcon; tone: string }[] = [
+  { key: 'cableCarVisitors', label: 'Khách lên cáp', icon: CableCar, tone: 'bg-sky-100 text-sky-700' },
+  { key: 'paidGateVisitors', label: 'Khách tính phí', icon: Ticket, tone: 'bg-amber-100 text-amber-700' },
+  { key: 'freeGateVisitors', label: 'Khách miễn phí', icon: Gift, tone: 'bg-emerald-100 text-emerald-700' },
+  { key: 'nightComboVisitors', label: 'Khách combo đêm', icon: Moon, tone: 'bg-indigo-100 text-indigo-700' },
+];
 
 export interface ReconciliationGridProps {
   date: string;
@@ -40,9 +47,14 @@ export function ReconciliationGrid({
   return (
     <div className="bg-white border border-[#E5E7EB] rounded-2xl p-4 sm:p-5 shadow-xs space-y-3">
       <div className="flex items-center justify-between gap-2 w-full">
-        <h2 className="text-xs sm:text-sm font-bold tracking-wide uppercase text-[#20242B] whitespace-nowrap">
-          ĐỐI SOÁT CÁP TREO &amp; CỔNG
-        </h2>
+        <div className="flex items-center gap-2 min-w-0">
+          <span className="w-8 h-8 rounded-lg bg-sky-50 border border-sky-200 text-sky-700 flex items-center justify-center shrink-0">
+            <CableCar className="w-[18px] h-[18px]" strokeWidth={2.1} />
+          </span>
+          <h2 className="text-xs sm:text-sm font-bold tracking-wide uppercase text-[#20242B] leading-tight">
+            ĐỐI SOÁT CÁP TREO &amp; CỔNG
+          </h2>
+        </div>
         {!closed && (
           <button
             type="button"
@@ -65,49 +77,23 @@ export function ReconciliationGrid({
         />
       ) : (
         <div className="grid grid-cols-2 gap-2.5 sm:gap-3">
-          {/* Ô 1: Khách lên cáp */}
-          <div className="bg-[#FAFAFA] border border-[#EAECEF] rounded-xl sm:rounded-2xl p-3 sm:p-4 flex flex-col justify-between">
-            <span className="text-xs font-semibold text-[#64748B]">Khách lên cáp</span>
-            <div className="text-2xl sm:text-3xl font-bold font-numeric tabular-nums text-[#20242B] mt-1.5 leading-none">
-              {fmt.format(meta.cableCarVisitors)}{' '}
-              <span className="text-xs sm:text-sm font-normal italic text-[#64748B] ml-0.5 sm:ml-1">
-                khách
-              </span>
+          {CARDS.map((c) => (
+            <div
+              key={c.key}
+              className="bg-[#FAFAFA] border border-[#EAECEF] rounded-xl sm:rounded-2xl p-3 sm:p-4 flex flex-col justify-between"
+            >
+              <div className="flex items-center justify-between gap-1.5">
+                <span className="text-xs font-semibold text-[#64748B]">{c.label}</span>
+                <span className={`w-6 h-6 rounded-md flex items-center justify-center shrink-0 ${c.tone}`}>
+                  <c.icon className="w-3.5 h-3.5" strokeWidth={2.2} />
+                </span>
+              </div>
+              <div className="text-2xl sm:text-3xl font-bold font-numeric tabular-nums text-[#20242B] mt-1.5 leading-none">
+                {fmt.format(meta[c.key])}{' '}
+                <span className="text-xs sm:text-sm font-normal italic text-[#64748B] ml-0.5 sm:ml-1">khách</span>
+              </div>
             </div>
-          </div>
-
-          {/* Ô 2: Khách tính phí */}
-          <div className="bg-[#FAFAFA] border border-[#EAECEF] rounded-xl sm:rounded-2xl p-3 sm:p-4 flex flex-col justify-between">
-            <span className="text-xs font-semibold text-[#64748B]">Khách tính phí</span>
-            <div className="text-2xl sm:text-3xl font-bold font-numeric tabular-nums text-[#20242B] mt-1.5 leading-none">
-              {fmt.format(meta.paidGateVisitors)}{' '}
-              <span className="text-xs sm:text-sm font-normal italic text-[#64748B] ml-0.5 sm:ml-1">
-                khách
-              </span>
-            </div>
-          </div>
-
-          {/* Ô 3: Khách miễn phí */}
-          <div className="bg-[#FAFAFA] border border-[#EAECEF] rounded-xl sm:rounded-2xl p-3 sm:p-4 flex flex-col justify-between">
-            <span className="text-xs font-semibold text-[#64748B]">Khách miễn phí</span>
-            <div className="text-2xl sm:text-3xl font-bold font-numeric tabular-nums text-[#20242B] mt-1.5 leading-none">
-              {fmt.format(meta.freeGateVisitors)}{' '}
-              <span className="text-xs sm:text-sm font-normal italic text-[#64748B] ml-0.5 sm:ml-1">
-                khách
-              </span>
-            </div>
-          </div>
-
-          {/* Ô 4: Khách combo đêm */}
-          <div className="bg-[#FAFAFA] border border-[#EAECEF] rounded-xl sm:rounded-2xl p-3 sm:p-4 flex flex-col justify-between">
-            <span className="text-xs font-semibold text-[#64748B]">Khách combo đêm</span>
-            <div className="text-2xl sm:text-3xl font-bold font-numeric tabular-nums text-[#20242B] mt-1.5 leading-none">
-              {fmt.format(meta.nightComboVisitors)}{' '}
-              <span className="text-xs sm:text-sm font-normal italic text-[#64748B] ml-0.5 sm:ml-1">
-                khách
-              </span>
-            </div>
-          </div>
+          ))}
         </div>
       )}
     </div>

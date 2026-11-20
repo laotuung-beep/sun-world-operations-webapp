@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { LoaderCircle } from 'lucide-react';
+import { Grid3x3, LoaderCircle, Lock } from 'lucide-react';
 import NumberFlow from '@number-flow/react';
 import { LINE_LABEL, MANGS, TIME_SLOTS, type LineId, type MangId, type SlotId } from '../../config';
 import { isActive } from '../../entries/model';
@@ -30,37 +30,36 @@ export function MatrixScreen({
 
   return (
     <div className="max-w-7xl mx-auto space-y-2.5 pb-16">
-      <div className="bg-white p-2.5 sm:p-3 rounded-2xl shadow-sm border border-slate-200/90 space-y-2">
+      <div className="bg-white p-2.5 sm:p-3 rounded-2xl shadow-sm border border-slate-200/90 space-y-2.5">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
-            <div className="w-8 h-8 rounded-lg bg-slate-900 text-white flex items-center justify-center font-bold text-xs shrink-0 shadow-xs">
-              {date.split('-')[2]}
+            <div className="w-8 h-8 rounded-lg bg-slate-900 text-white flex items-center justify-center shrink-0 shadow-xs">
+              <Grid3x3 className="w-4 h-4" />
             </div>
-            <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
-              <h2 className="text-xs sm:text-sm font-bold text-slate-900 tracking-tight">Ma Trận 6 Line Theo Khung Giờ</h2>
-              <span className="text-[9px] font-bold tracking-wider px-1.5 rounded bg-slate-100 text-slate-600 border border-slate-200 uppercase whitespace-nowrap">
-                {closed ? 'Đã chốt' : 'Chỉ đọc'}
-              </span>
-            </div>
+            <h2 className="text-sm sm:text-base font-extrabold text-slate-900 tracking-tight">Ma Trận Giờ</h2>
           </div>
+          {closed && (
+            <span className="inline-flex items-center gap-1 text-[10px] font-bold tracking-wider px-2 py-0.5 rounded-md bg-slate-100 text-slate-600 border border-slate-200 uppercase whitespace-nowrap">
+              <Lock className="w-3 h-3" /> Đã chốt
+            </span>
+          )}
         </div>
-        <div className="flex items-center justify-between gap-2 flex-wrap pt-0.5">
-          <div className="flex bg-slate-100 p-0.5 rounded-xl text-xs font-semibold overflow-x-auto no-scrollbar max-w-full">
-            {([['all', 'Cả 6 Line'], ...MANGS.map((m) => [m.id, m.name] as const)] as const).map(([id, label]) => (
-              <button
-                key={String(id)}
-                type="button"
-                onClick={() => setFilter(id as Filter)}
-                className={`px-2 sm:px-2.5 py-1 text-[11px] sm:text-xs rounded-lg whitespace-nowrap shrink-0 active:scale-95 transition ${
-                  filter === id ? 'bg-white shadow-xs text-slate-900 font-bold' : 'text-slate-500 hover:text-slate-800'
-                }`}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-          <span className="text-[10px] text-slate-400">Chạm dòng để quay về Nhập liệu hiệu chỉnh</span>
+        <div className="grid grid-cols-4 gap-1 bg-slate-100 p-1 rounded-xl">
+          {([['all', 'All', null], ...MANGS.map((m) => [m.id, m.short, m.dot] as const)] as const).map(([id, label, dot]) => (
+            <button
+              key={String(id)}
+              type="button"
+              onClick={() => setFilter(id as Filter)}
+              className={`h-8 rounded-lg text-xs font-bold inline-flex items-center justify-center gap-1.5 active:scale-95 transition ${
+                filter === id ? 'bg-white shadow-xs text-slate-900' : 'text-slate-500 hover:text-slate-800'
+              }`}
+            >
+              {dot && <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: dot }} />}
+              {label}
+            </button>
+          ))}
         </div>
+        <p className="text-[10px] text-slate-400 text-center">Chạm dòng để quay về Nhập liệu hiệu chỉnh</p>
       </div>
 
       {error && <p className="text-xs text-red-600 px-1">Không tải được dữ liệu. Kiểm tra mạng hoặc quyền tài khoản.</p>}
@@ -74,8 +73,8 @@ export function MatrixScreen({
           <table className="w-full table-fixed text-center border-collapse">
             <thead>
               <tr className="text-white text-[10px] sm:text-[11px] font-bold">
-                <th rowSpan={2} className="bg-slate-900 text-white font-bold py-1.5 px-1 text-left border-r border-slate-800 text-[10px] sm:text-xs w-[26%] sm:w-[20%]">
-                  Khung Giờ
+                <th rowSpan={2} className="bg-slate-900 text-white font-extrabold py-2 px-1 text-center border-r border-slate-800 text-xs sm:text-sm tracking-wide w-[26%] sm:w-[20%]">
+                  Khung giờ
                 </th>
                 {mangs.map((m, i) => (
                   <th key={m.id} colSpan={2} className={`py-1 px-0.5 ${MANG_UI[m.id].head} ${i < mangs.length - 1 ? 'border-r' : ''}`}>

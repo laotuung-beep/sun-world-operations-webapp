@@ -170,36 +170,77 @@ function ScheduleForm({ date, mang, closed, saved }: { date: string; mang: MangI
   const [confirmDailyDeleteId, setConfirmDailyDeleteId] = useState<string | null>(null);
 
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const inFlightCountRef = useRef(0);
+  const [syncTick, setSyncTick] = useState(0);
+
+  useEffect(() => {
+    return () => {
+      if (timer.current) {
+        clearTimeout(timer.current);
+        timer.current = null;
+      }
+    };
+  }, []);
 
   // Đồng bộ từ Cloud khi máy khác cập nhật
   useEffect(() => {
-    if (timer.current || modalOpenRef.current) return;
-    setOpen(saved.openTime);
-    setClose(saved.closeTime);
+    if (timer.current || inFlightCountRef.current > 0 || modalOpenRef.current) return;
+    setOpen(saved.openTime === '00:00' && !saved.closeTime ? '' : saved.openTime);
+    setClose(saved.closeTime === '00:00' && !saved.openTime ? '' : saved.closeTime);
     const nextLogs = saved.pauseLogs ?? [];
     setPauseLogs(nextLogs);
-  }, [saved.openTime, saved.closeTime, saved.pauseLogs]);
+  }, [saved.openTime, saved.closeTime, saved.pauseLogs, syncTick]);
 
-  function persist(next: { openTime: string; closeTime: string; pausedMinutes: number; pauseLogs: PauseRecord[] }) {
+  function persist(next: { openTime: string; closeTime: string; pausedMinutes: number; pauseLogs?: PauseRecord[] }) {
     if (timer.current) clearTimeout(timer.current);
     timer.current = setTimeout(async () => {
       timer.current = null;
-      if (next.openTime && next.closeTime) {
-        const o = hhmmToMinutes(next.openTime);
-        const c = hhmmToMinutes(next.closeTime);
+      const safeOpen = next.openTime.trim() ? (normalizeHHMM(next.openTime) ?? '') : '';
+      const safeClose = next.closeTime.trim() ? (normalizeHHMM(next.closeTime) ?? '') : '';
+      if (safeOpen && safeClose) {
+        const o = hhmmToMinutes(safeOpen);
+        const c = hhmmToMinutes(safeClose);
         if ((o > 0 || c > 0) && c <= o) {
           toast.error('Giờ đóng cửa phải sau giờ mở cửa.');
           return;
         }
       }
+      inFlightCountRef.current += 1;
       setSaving(true);
       try {
-        const pending = saveSchedule(date, mang, next, actor.uid, actor.name);
-        pending.catch((e) => toast.error(`Giờ chạy bị từ chối: ${writeErrorMessage(e)}`));
+        const pending = saveSchedule(
+          date,
+          mang,
+          {
+            openTime: safeOpen,
+            closeTime: safeClose,
+            pausedMinutes: Math.min(720, Math.max(0, Math.round(next.pausedMinutes))),
+            pauseLogs: next.pauseLogs,
+          },
+          actor.uid,
+          actor.name,
+        );
+        const tracked = pending
+          .catch((e) => {
+            toast.error(`Không lưu được giờ chạy: ${writeErrorMessage(e)}`);
+          })
+          .finally(() => {
+            inFlightCountRef.current = Math.max(0, inFlightCountRef.current - 1);
+            if (inFlightCountRef.current === 0) {
+              setSyncTick((t) => t + 1);
+            }
+          });
         if (navigator.onLine) {
-          await Promise.race([pending, new Promise((r) => setTimeout(r, 1200))]);
+          await Promise.race([
+            tracked,
+            new Promise<void>((r) => setTimeout(r, 1200)),
+          ]);
         }
       } catch (e) {
+        inFlightCountRef.current = Math.max(0, inFlightCountRef.current - 1);
+        if (inFlightCountRef.current === 0) {
+          setSyncTick((t) => t + 1);
+        }
         toast.error(`Không lưu được giờ chạy: ${writeErrorMessage(e)}`);
       } finally {
         setSaving(false);
@@ -209,16 +250,22 @@ function ScheduleForm({ date, mang, closed, saved }: { date: string; mang: MangI
 
   function handleTimeChange(which: 'open' | 'close', rawValue: string) {
     const formatted = formatSmartTime24h(rawValue);
-    const currentPaused = sumPauseRecordsMinutes(pauseLogs, mang);
+    const hasLegacyPausedOnly =
+      saved.pauseLogs === undefined && pauseLogs.length === 0 && (saved.pausedMinutes ?? 0) > 0;
+    const currentPaused = Math.min(
+      720,
+      hasLegacyPausedOnly ? saved.pausedMinutes : sumPauseRecordsMinutes(pauseLogs, mang),
+    );
+    const logsToPersist = hasLegacyPausedOnly ? undefined : pauseLogs;
     if (which === 'open') {
       setOpen(formatted);
       if (formatted.length === 5) {
-        persist({ openTime: formatted, closeTime: close, pausedMinutes: currentPaused, pauseLogs });
+        persist({ openTime: formatted, closeTime: close, pausedMinutes: currentPaused, pauseLogs: logsToPersist });
       }
     } else {
       setClose(formatted);
       if (formatted.length === 5) {
-        persist({ openTime: open, closeTime: formatted, pausedMinutes: currentPaused, pauseLogs });
+        persist({ openTime: open, closeTime: formatted, pausedMinutes: currentPaused, pauseLogs: logsToPersist });
       }
     }
   }
@@ -233,8 +280,14 @@ function ScheduleForm({ date, mang, closed, saved }: { date: string; mang: MangI
     const nextOpen = which === 'open' ? v : open;
     const nextClose = which === 'close' ? v : close;
     which === 'open' ? setOpen(v) : setClose(v);
-    const currentPaused = sumPauseRecordsMinutes(pauseLogs, mang);
-    persist({ openTime: nextOpen, closeTime: nextClose, pausedMinutes: currentPaused, pauseLogs });
+    const hasLegacyPausedOnly =
+      saved.pauseLogs === undefined && pauseLogs.length === 0 && (saved.pausedMinutes ?? 0) > 0;
+    const currentPaused = Math.min(
+      720,
+      hasLegacyPausedOnly ? saved.pausedMinutes : sumPauseRecordsMinutes(pauseLogs, mang),
+    );
+    const logsToPersist = hasLegacyPausedOnly ? undefined : pauseLogs;
+    persist({ openTime: nextOpen, closeTime: nextClose, pausedMinutes: currentPaused, pauseLogs: logsToPersist });
   }
 
   function openPauseModal() {
@@ -256,6 +309,9 @@ function ScheduleForm({ date, mang, closed, saved }: { date: string; mang: MangI
     }
     modalOpenRef.current = false;
     setConfirmDeleteId(null);
+    if (inFlightCountRef.current === 0 && !timer.current) {
+      setSyncTick((t) => t + 1);
+    }
   }
 
   function updateCategoryDraft(cat: PauseCategoryId, patch: Partial<CategoryDraft>) {
@@ -300,6 +356,10 @@ function ScheduleForm({ date, mang, closed, saved }: { date: string; mang: MangI
   }
 
   async function handleSaveAndSyncModal() {
+    if (timer.current) {
+      clearTimeout(timer.current);
+      timer.current = null;
+    }
     if (closed) {
       closePauseModal();
       return;
@@ -334,31 +394,67 @@ function ScheduleForm({ date, mang, closed, saved }: { date: string; mang: MangI
     }
 
     const totalPausedMin = Math.min(720, sumPauseRecordsMinutes(nextLogs, mang));
-    setPauseLogs(nextLogs);
-    setDrafts(EMPTY_DRAFTS);
-    closePauseModal();
-    toast.success(`Đã lưu & đồng bộ dừng vận hành (${minutesToHHMM(totalPausedMin)})`);
+    const safeOpen = open.trim() ? (normalizeHHMM(open) ?? saved.openTime) : '';
+    const safeClose = close.trim() ? (normalizeHHMM(close) ?? saved.closeTime) : '';
+    const prevLogs = pauseLogs;
 
+    inFlightCountRef.current += 1;
     setSaving(true);
+    let pending: Promise<void>;
     try {
-      const pending = saveSchedule(
+      pending = saveSchedule(
         date,
         mang,
         {
-          openTime: open,
-          closeTime: close,
+          openTime: safeOpen,
+          closeTime: safeClose,
           pausedMinutes: totalPausedMin,
           pauseLogs: nextLogs,
         },
         actor.uid,
         actor.name,
       );
+    } catch (e) {
+      inFlightCountRef.current = Math.max(0, inFlightCountRef.current - 1);
+      setSaving(false);
+      if (inFlightCountRef.current === 0) {
+        setSyncTick((t) => t + 1);
+      }
+      setPauseLogs(prevLogs);
+      toast.error(`Không lưu được dừng vận hành: ${writeErrorMessage(e)}`);
+      return;
+    }
+
+    const tracked = pending.finally(() => {
+      inFlightCountRef.current = Math.max(0, inFlightCountRef.current - 1);
+      if (inFlightCountRef.current === 0) {
+        setSyncTick((t) => t + 1);
+      }
+    });
+
+    try {
       if (navigator.onLine) {
-        await Promise.race([pending, new Promise((r) => setTimeout(r, 2500))]);
+        await tracked;
+        setPauseLogs(nextLogs);
+        setDrafts(EMPTY_DRAFTS);
+        closePauseModal();
+        toast.success(`Đã lưu & đồng bộ dừng vận hành (${minutesToHHMM(totalPausedMin)})`);
       } else {
-        pending.catch((e) => toast.error(`Không lưu được dừng vận hành: ${writeErrorMessage(e)}`));
+        setPauseLogs(nextLogs);
+        setDrafts(EMPTY_DRAFTS);
+        closePauseModal();
+        toast.info(`Đã lưu tạm dừng vận hành (${minutesToHHMM(totalPausedMin)}), sẽ đồng bộ khi có mạng.`);
+        tracked
+          .then(() => {
+            toast.success(`Đã đồng bộ dừng vận hành (${minutesToHHMM(totalPausedMin)})`);
+          })
+          .catch((e) => {
+            setPauseLogs(prevLogs);
+            toast.error(`Không lưu được dừng vận hành: ${writeErrorMessage(e)}`);
+          });
       }
     } catch (e) {
+      setPauseLogs(prevLogs);
       toast.error(`Không lưu được dừng vận hành: ${writeErrorMessage(e)}`);
     } finally {
       setSaving(false);
@@ -366,19 +462,27 @@ function ScheduleForm({ date, mang, closed, saved }: { date: string; mang: MangI
   }
 
   async function handleDeleteDailyRecord(id: string) {
+    if (timer.current) {
+      clearTimeout(timer.current);
+      timer.current = null;
+    }
     if (closed) return;
+    const prevLogs = pauseLogs;
     const nextLogs = pauseLogs.filter((r) => r.id !== id);
     const totalPausedMin = Math.min(720, sumPauseRecordsMinutes(nextLogs, mang));
+    const safeOpen = open.trim() ? (normalizeHHMM(open) ?? saved.openTime) : '';
+    const safeClose = close.trim() ? (normalizeHHMM(close) ?? saved.closeTime) : '';
     setPauseLogs(nextLogs);
     setConfirmDailyDeleteId(null);
+    inFlightCountRef.current += 1;
     setSaving(true);
     try {
       await saveSchedule(
         date,
         mang,
         {
-          openTime: open,
-          closeTime: close,
+          openTime: safeOpen,
+          closeTime: safeClose,
           pausedMinutes: totalPausedMin,
           pauseLogs: nextLogs,
         },
@@ -387,40 +491,60 @@ function ScheduleForm({ date, mang, closed, saved }: { date: string; mang: MangI
       );
       toast.success('Đã xóa phiếu dừng vận hành.');
     } catch (e) {
+      setPauseLogs(prevLogs);
       toast.error(`Không xóa được: ${writeErrorMessage(e)}`);
     } finally {
+      inFlightCountRef.current = Math.max(0, inFlightCountRef.current - 1);
       setSaving(false);
+      if (inFlightCountRef.current === 0) {
+        setSyncTick((t) => t + 1);
+      }
     }
   }
 
   // Tính toán thời gian hiển thị chuẩn hệ 24h (HH:mm)
-  const totalPausedMinutes = sumPauseRecordsMinutes(pauseLogs, mang);
+  const hasLegacyPausedOnly =
+    saved.pauseLogs === undefined && pauseLogs.length === 0 && (saved.pausedMinutes ?? 0) > 0;
+  const totalPausedMinutes = hasLegacyPausedOnly
+    ? Math.min(720, saved.pausedMinutes)
+    : sumPauseRecordsMinutes(pauseLogs, mang);
   const pausedHHMM = minutesToHHMM(totalPausedMinutes);
+  const totalLoggedMinutes = sumAllLoggedPauseMinutes(pauseLogs);
+  const loggedHHMM = minutesToHHMM(totalLoggedMinutes);
   const run = runMinutes(normalizeHHMM(open) ?? '', normalizeHHMM(close) ?? '', totalPausedMinutes);
   const runHHMM = run === null ? '00:00' : minutesToHHMM(run);
 
   // Tổng thời gian theo từng danh mục bên ngoài màn hình chính
   const summaryByCategory = useMemo(() => {
-    const map: Record<PauseCategoryId, { mangMinutes: number; loggedMinutes: number; count: number }> = {
-      maintenance: { mangMinutes: 0, loggedMinutes: 0, count: 0 },
-      technical: { mangMinutes: 0, loggedMinutes: 0, count: 0 },
-      customer: { mangMinutes: 0, loggedMinutes: 0, count: 0 },
-      lightning: { mangMinutes: 0, loggedMinutes: 0, count: 0 },
-      fog: { mangMinutes: 0, loggedMinutes: 0, count: 0 },
-      rain: { mangMinutes: 0, loggedMinutes: 0, count: 0 },
+    const map: Record<
+      PauseCategoryId,
+      { mangMinutes: number; loggedMinutes: number; singleLineMinutes: number; count: number }
+    > = {
+      maintenance: { mangMinutes: 0, loggedMinutes: 0, singleLineMinutes: 0, count: 0 },
+      technical: { mangMinutes: 0, loggedMinutes: 0, singleLineMinutes: 0, count: 0 },
+      customer: { mangMinutes: 0, loggedMinutes: 0, singleLineMinutes: 0, count: 0 },
+      lightning: { mangMinutes: 0, loggedMinutes: 0, singleLineMinutes: 0, count: 0 },
+      fog: { mangMinutes: 0, loggedMinutes: 0, singleLineMinutes: 0, count: 0 },
+      rain: { mangMinutes: 0, loggedMinutes: 0, singleLineMinutes: 0, count: 0 },
     };
     for (const cat of PAUSE_CATEGORIES) {
       const catLogs = pauseLogs.filter((r) => r.category === cat.id);
       map[cat.id].count = catLogs.length;
       map[cat.id].loggedMinutes = sumAllLoggedPauseMinutes(catLogs);
       map[cat.id].mangMinutes = sumPauseRecordsMinutes(catLogs, mang);
+      map[cat.id].singleLineMinutes = sumAllLoggedPauseMinutes(
+        catLogs.filter((r) => !countsTowardMangPause(r)),
+      );
     }
     return map;
   }, [pauseLogs, mang]);
 
   // Tổng thời gian tạm tính trong Modal (tính cho cả Máng & tổng lịch sử đối chiếu)
   const modalTotalMinutes = useMemo(() => sumPauseRecordsMinutes(modalLogs, mang), [modalLogs, mang]);
-  const modalLoggedMinutes = useMemo(() => sumAllLoggedPauseMinutes(modalLogs), [modalLogs]);
+  const modalSingleLineMinutes = useMemo(
+    () => sumAllLoggedPauseMinutes(modalLogs.filter((r) => !countsTowardMangPause(r))),
+    [modalLogs],
+  );
   const lineScopeOptions = useMemo(() => lineScopeOptionsForMang(mang), [mang]);
 
   const timeInputCls =
@@ -445,22 +569,9 @@ function ScheduleForm({ date, mang, closed, saved }: { date: string; mang: MangI
             <span className="text-xs font-bold text-slate-900 uppercase tracking-wider truncate">
               Thời Gian Vận Hành • {mangById(mang).name}
             </span>
-            <span
-              className="text-[10px] font-semibold px-2 py-0.5 rounded-md border"
-              style={{
-                backgroundColor: palette.lightBg,
-                borderColor: palette.border,
-                color: palette.accentText,
-              }}
-            >
-              {palette.lineMapping}
-            </span>
           </div>
 
           <div className="flex items-center justify-between sm:justify-end gap-2 flex-wrap">
-            <span className="text-[10px] text-slate-500 font-medium tracking-tight bg-slate-50 px-1.5 py-0.5 rounded border border-slate-200">
-              Giờ chạy Máng = Giờ đóng cửa – Giờ mở cửa – Dừng vận hành
-            </span>
             <span className="text-[10px] text-slate-400 flex items-center gap-1 shrink-0">
               {saving ? (
                 <>
@@ -618,7 +729,7 @@ function ScheduleForm({ date, mang, closed, saved }: { date: string; mang: MangI
                 color: palette.accentText,
               }}
             >
-              {pauseLogs.length} phiếu · {pausedHHMM}
+              {pauseLogs.length} phiếu · {loggedHHMM}
             </span>
             <ChevronDown
               className={`w-4 h-4 text-slate-400 transition-transform duration-200 ${
@@ -645,7 +756,7 @@ function ScheduleForm({ date, mang, closed, saved }: { date: string; mang: MangI
               const stat = summaryByCategory[cat.id];
               const hasMangTime = stat.mangMinutes > 0;
               const hasAnyLog = stat.loggedMinutes > 0;
-              const singleLineDiff = stat.loggedMinutes - stat.mangMinutes;
+              const singleLineMinutes = stat.singleLineMinutes;
               return (
                 <div
                   key={cat.id}
@@ -671,9 +782,9 @@ function ScheduleForm({ date, mang, closed, saved }: { date: string; mang: MangI
                       <span className="text-[10px] font-medium text-slate-500 tabular-nums block">
                         {stat.count} lượt
                       </span>
-                      {singleLineDiff > 0 && (
+                      {singleLineMinutes > 0 && (
                         <span className="text-[9px] font-medium text-slate-500 tabular-nums block truncate">
-                          1 Line: {minutesToHHMM(singleLineDiff)}
+                          1 Line: {minutesToHHMM(singleLineMinutes)}
                         </span>
                       )}
                     </div>
@@ -803,11 +914,14 @@ function ScheduleForm({ date, mang, closed, saved }: { date: string; mang: MangI
         aria-labelledby={dialogTitleId}
         onClose={() => {
           modalOpenRef.current = false;
+          if (inFlightCountRef.current === 0 && !timer.current) {
+            setSyncTick((t) => t + 1);
+          }
         }}
         onClick={(e) => {
           // Đóng khi click ra vùng backdrop ngoài hộp thoại
           const dlg = dialogRef.current;
-          if (!dlg) return;
+          if (!dlg || e.target !== dlg) return;
           const r = dlg.getBoundingClientRect();
           if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) {
             closePauseModal();
@@ -836,9 +950,9 @@ function ScheduleForm({ date, mang, closed, saved }: { date: string; mang: MangI
                 >
                   Tổng dừng Máng: {minutesToHHMM(modalTotalMinutes)}
                 </span>
-                {modalLoggedMinutes > modalTotalMinutes && (
+                {modalSingleLineMinutes > 0 && (
                   <span className="text-[11px] font-semibold tabular-nums px-2 py-0.5 rounded-md border border-slate-200 bg-white/90 text-slate-600">
-                    Đối chiếu 1 Line: {minutesToHHMM(modalLoggedMinutes - modalTotalMinutes)}
+                    Đối chiếu 1 Line: {minutesToHHMM(modalSingleLineMinutes)}
                   </span>
                 )}
               </div>
@@ -866,7 +980,9 @@ function ScheduleForm({ date, mang, closed, saved }: { date: string; mang: MangI
               const catLogs = modalLogs.filter((r) => r.category === cat.id);
               const catMinutes = sumPauseRecordsMinutes(catLogs, mang);
               const catLoggedMinutes = sumAllLoggedPauseMinutes(catLogs);
-              const catSingleLineMinutes = catLoggedMinutes - catMinutes;
+              const catSingleLineMinutes = sumAllLoggedPauseMinutes(
+                catLogs.filter((r) => !countsTowardMangPause(r)),
+              );
               const catHHMM = minutesToHHMM(catMinutes);
               const draft = drafts[cat.id];
               const draftDuration = calcPauseDurationMinutes(draft.startTime, draft.endTime);
@@ -1189,7 +1305,7 @@ function ScheduleForm({ date, mang, closed, saved }: { date: string; mang: MangI
           <div className="p-3.5 sm:p-4 border-t border-slate-200 bg-slate-50 shrink-0">
             <button
               type="button"
-              disabled={closed}
+              disabled={closed || saving}
               onClick={handleSaveAndSyncModal}
               className="w-full h-11 rounded-xl text-white font-semibold text-sm inline-flex items-center justify-center gap-2 shadow-sm transition active:scale-[0.99] disabled:opacity-50 cursor-pointer"
               style={{ backgroundColor: palette.primary }}

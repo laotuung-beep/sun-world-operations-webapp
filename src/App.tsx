@@ -6,6 +6,7 @@ import { canManageUsers, type Access } from './auth/access';
 import { isMangId, type MangId, type SlotId } from './config';
 import { dateKeyVN, isMondayVN, mondayExportRemindKey } from './time';
 import { AppShell, type MenuItem, type Tab } from './components/AppShell';
+import { ReportActionsMenu } from './components/ReportActionsMenu';
 import { LoginScreen } from './screens/LoginScreen';
 import { PendingScreen } from './screens/PendingScreen';
 import { UsersScreen } from './screens/UsersScreen';
@@ -143,7 +144,15 @@ function Workspace({ access }: { access: Access }) {
     : [];
 
   return (
-    <AppShell tabs={tabs} current={current} onChange={setCurrent} date={date} onDateChange={setDate} menu={menu}>
+    <AppShell
+      tabs={tabs}
+      current={current}
+      onChange={setCurrent}
+      date={date}
+      onDateChange={setDate}
+      menu={menu}
+      leading={current === 'report' ? <ReportActionsMenu /> : undefined}
+    >
       <div key={current} className="animate-tab-fade">
         {current === 'entry' && (
           <StaffEntryScreen

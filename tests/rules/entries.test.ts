@@ -413,6 +413,31 @@ describe('giờ chạy máng', () => {
     await assertFails(as(A).doc(`days/${TODAY}/schedules/1`).set(schedule('a', 1)));
     await assertSucceeds(as(ADMIN).doc(`days/${TODAY}/schedules/1`).set(schedule('admin', 1)));
   });
+
+  it('members save and update pauseLogs (<= 100 items) and reject > 100 items', async () => {
+    const logs = [
+      { id: '1', category: 'maintenance', lineScope: 'line1', startTime: '09:00', endTime: '09:30', durationMinutes: 30, note: '' },
+      { id: '2', category: 'technical', lineScope: 'both', startTime: '10:00', endTime: '10:20', durationMinutes: 20, note: 'Sự cố' },
+      { id: '3', category: 'customer', startTime: '11:00', endTime: '11:10', durationMinutes: 10, note: '' },
+      { id: '4', category: 'lightning', startTime: '12:00', endTime: '12:15', durationMinutes: 15, note: '' },
+      { id: '5', category: 'fog', startTime: '13:00', endTime: '13:10', durationMinutes: 10, note: '' },
+      { id: '6', category: 'rain', startTime: '14:00', endTime: '14:30', durationMinutes: 30, note: '' },
+    ];
+    await assertSucceeds(
+      as(A).doc(`days/${TODAY}/schedules/1`).set(schedule('a', 1, { pausedMinutes: 85, pauseLogs: logs })),
+    );
+    const tooMany = Array.from({ length: 101 }, (_, i) => ({
+      id: String(i),
+      category: 'rain',
+      startTime: '14:00',
+      endTime: '14:01',
+      durationMinutes: 1,
+      note: '',
+    }));
+    await assertFails(
+      as(A).doc(`days/${TODAY}/schedules/1`).set(schedule('a', 1, { pausedMinutes: 101, pauseLogs: tooMany })),
+    );
+  });
 });
 
 describe('settings/app (Google Sheets)', () => {

@@ -1,8 +1,13 @@
 import { LINE_LABEL, MANGS, TIME_SLOTS, mangById } from '../config';
-import { STATUS_LABEL, formatDuration, linesTotals, sortNewestFirst, type Entry } from '../entries/model';
+import { STATUS_LABEL, formatDuration, linesTotals, sortNewestFirst, sumPauseRecordsMinutes, type Entry } from '../entries/model';
 import { clockVN } from '../time';
 import { ALL_LINES, META_LABEL, sumLines, type DayMeta, type Matrix, type ReportMetrics, type Schedules } from './compute';
-import { DRIVE_FILE_NAME, upsertDayIntoExcelWorkbook, type DaySyncPayload } from './driveWorkbook';
+import {
+  DRIVE_FILE_NAME,
+  reconcileClosedDaysWithoutCounterRevenue,
+  upsertDayIntoExcelWorkbook,
+  type DaySyncPayload,
+} from './driveWorkbook';
 
 function saveBlob(blob: Blob, filename: string) {
   const url = URL.createObjectURL(blob);
@@ -49,6 +54,7 @@ export async function exportExcel(opts: {
       for (const p of sorted) {
         upsertDayIntoExcelWorkbook(wb, p);
       }
+      reconcileClosedDaysWithoutCounterRevenue(wb);
     } else {
       const schedulesMap: Schedules = opts.schedules ?? {
         1: opts.metrics.mangs[0]?.schedule,
@@ -85,9 +91,16 @@ export async function exportExcel(opts: {
   for (const k of Object.keys(META_LABEL) as (keyof DayMeta)[]) ws.addRow([META_LABEL[k], opts.meta[k]]);
   ws.addRow([]);
 
+  const counterRevenue = Number(opts.meta?.counterRevenue);
+  const hasCounterRevenue = Number.isFinite(counterRevenue) && counterRevenue > 0;
+
   ws.addRow(['Máng', 'Khách', 'Lượt xe', 'Xe đơn', 'Xe đôi', 'Giờ mở', 'Giờ đóng', 'Tạm dừng (phút)', 'Giờ chạy']).font = bold;
   for (const x of opts.metrics.mangs) {
-    ws.addRow([
+    const actualPaused =
+      x.schedule?.pauseLogs !== undefined
+        ? sumPauseRecordsMinutes(x.schedule.pauseLogs, x.mang)
+        : (x.schedule?.pausedMinutes ?? 0);
+    const row = ws.addRow([
       mangById(x.mang).name,
       x.totals.passengers,
       x.totals.rides,
@@ -95,9 +108,20 @@ export async function exportExcel(opts: {
       x.totals.double,
       x.schedule?.openTime ?? '',
       x.schedule?.closeTime ?? '',
-      x.schedule?.pausedMinutes ?? 0,
-      x.runMinutes === null ? '' : formatDuration(x.runMinutes),
+      actualPaused,
+      !hasCounterRevenue ? 'SLOSE' : x.runMinutes === null ? '' : formatDuration(x.runMinutes),
     ]);
+    if (!hasCounterRevenue) {
+      const runCell = row.getCell(9);
+      runCell.fill = {
+        type: 'pattern',
+        pattern: 'solid',
+        fgColor: { argb: 'FFFF0000' },
+        bgColor: { argb: 'FFFF0000' },
+      };
+      runCell.font = { italic: true, color: { argb: 'FF212529' } };
+      runCell.alignment = { horizontal: 'center', vertical: 'middle' };
+    }
   }
   ws.addRow([]);
 

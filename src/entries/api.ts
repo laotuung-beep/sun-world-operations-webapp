@@ -11,7 +11,7 @@ import {
 } from 'firebase/firestore';
 import { db } from '../firebase';
 import type { MangId, SlotId } from '../config';
-import { linesTotals, type Entry, type EntryLines, type PauseRecord } from './model';
+import { linesTotals, normalizeHHMM, type Entry, type EntryLines, type PauseRecord } from './model';
 import type { MangSchedule } from '../report/compute';
 
 const entriesCol = (date: string) => collection(db, 'days', date, 'entries');
@@ -242,6 +242,21 @@ function writeLocalPauseLogs(date: string, mang: MangId, logs: PauseRecord[]): v
   }
 }
 
+function sanitizePauseRecord(r: PauseRecord): PauseRecord {
+  const clean: PauseRecord = {
+    id: String(r.id),
+    category: r.category,
+    startTime: String(r.startTime ?? ''),
+    endTime: String(r.endTime ?? ''),
+    durationMinutes: Math.max(0, Math.round(Number(r.durationMinutes) || 0)),
+    note: String(r.note ?? ''),
+  };
+  if (r.lineScope !== undefined) clean.lineScope = r.lineScope;
+  if (r.createdAt !== undefined && Number.isFinite(r.createdAt)) clean.createdAt = r.createdAt;
+  if (r.createdByName !== undefined) clean.createdByName = String(r.createdByName);
+  return clean;
+}
+
 export function useSchedule(date: string, mang: MangId): Schedule | null {
   const [schedule, setSchedule] = useState<Schedule | null>(null);
   useEffect(() => {
@@ -250,11 +265,28 @@ export function useSchedule(date: string, mang: MangId): Schedule | null {
       doc(db, 'days', date, 'schedules', String(mang)),
       (snap) => {
         const d = snap.data({ serverTimestamps: 'estimate' });
+        const fromCache = snap.metadata?.fromCache ?? false;
         const cloudLogs = Array.isArray(d?.pauseLogs) ? (d.pauseLogs as PauseRecord[]) : null;
         if (cloudLogs) {
           writeLocalPauseLogs(date, mang, cloudLogs);
+        } else if (d && !fromCache && (d.pausedMinutes ?? 0) === 0) {
+          writeLocalPauseLogs(date, mang, []);
         }
-        const logs = cloudLogs ?? readLocalPauseLogs(date, mang);
+
+        let logs: PauseRecord[] | undefined;
+        if (cloudLogs !== null) {
+          logs = cloudLogs;
+        } else if (d) {
+          if (fromCache) {
+            const local = readLocalPauseLogs(date, mang);
+            logs = local.length > 0 ? local : (d.pausedMinutes ?? 0) > 0 ? undefined : [];
+          } else {
+            logs = (d.pausedMinutes ?? 0) > 0 ? undefined : [];
+          }
+        } else {
+          logs = fromCache ? readLocalPauseLogs(date, mang) : [];
+        }
+
         setSchedule(
           d
             ? {
@@ -265,7 +297,7 @@ export function useSchedule(date: string, mang: MangId): Schedule | null {
                 updatedByName: d.updatedByName,
                 updatedAt: d.updatedAt?.toDate?.() ?? null,
               }
-            : { ...EMPTY_SCHEDULE, pauseLogs: logs },
+            : { ...EMPTY_SCHEDULE, pauseLogs: logs ?? [] },
         );
       },
       (e) => {
@@ -278,29 +310,25 @@ export function useSchedule(date: string, mang: MangId): Schedule | null {
 }
 
 export async function saveSchedule(date: string, mang: MangId, s: Schedule, uid: string, name: string): Promise<void> {
-  const logs = s.pauseLogs ?? readLocalPauseLogs(date, mang);
-  writeLocalPauseLogs(date, mang, logs);
+  const openTime = s.openTime?.trim() ? (normalizeHHMM(s.openTime) ?? '') : '';
+  const closeTime = s.closeTime?.trim() ? (normalizeHHMM(s.closeTime) ?? '') : '';
+  const pausedMinutes = Math.min(720, Math.max(0, Math.round(Number(s.pausedMinutes) || 0)));
+  const logs = s.pauseLogs !== undefined ? s.pauseLogs.slice(0, 100).map(sanitizePauseRecord) : undefined;
+
   const ref = doc(db, 'days', date, 'schedules', String(mang));
-  const basePayload = {
+  const payload = {
     mang,
-    openTime: s.openTime,
-    closeTime: s.closeTime,
-    pausedMinutes: s.pausedMinutes,
+    openTime,
+    closeTime,
+    pausedMinutes,
+    ...(logs !== undefined ? { pauseLogs: logs } : {}),
     updatedBy: uid,
     updatedByName: name.slice(0, 100),
     updatedAt: serverTimestamp(),
   };
-  try {
-    await setDoc(ref, {
-      ...basePayload,
-      pauseLogs: logs.slice(0, 100),
-    });
-  } catch (err) {
-    const code = (err as { code?: string })?.code;
-    if (code === 'permission-denied') {
-      await setDoc(ref, basePayload);
-      return;
-    }
-    throw err;
+
+  await setDoc(ref, payload);
+  if (logs !== undefined) {
+    writeLocalPauseLogs(date, mang, logs);
   }
 }

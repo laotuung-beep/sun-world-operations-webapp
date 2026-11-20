@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { ChevronDown, Cloud, CloudOff, LogOut, type LucideIcon } from 'lucide-react';
+import { CloudOff, LogOut, type LucideIcon } from 'lucide-react';
 import { useAuth } from '../auth/AuthProvider';
 import { ACCESS_LABEL } from '../auth/access';
 import { useOnline } from '../hooks/useOnline';
@@ -27,11 +27,13 @@ interface Props<T extends string> {
   date: string;
   onDateChange: (date: string) => void;
   menu?: MenuItem[];
+  /** Phần tử đặt bên trái khung ngày tháng trên thanh Header (vd. menu Gửi báo cáo / Xuất Excel). */
+  leading?: ReactNode;
   children: ReactNode;
 }
 
 /** Khung app theo giao diện cũ: thanh trên ALPINE COASTER, tab giữa (máy tính), thanh tab dưới (điện thoại). */
-export function AppShell<T extends string>({ tabs, current, onChange, date, onDateChange, menu = [], children }: Props<T>) {
+export function AppShell<T extends string>({ tabs, current, onChange, date, onDateChange, menu = [], leading, children }: Props<T>) {
   return (
     <div className="min-h-dvh flex flex-col overflow-x-hidden w-full">
       <header className="bg-white border-b border-slate-200 sticky top-0 z-40">
@@ -39,7 +41,8 @@ export function AppShell<T extends string>({ tabs, current, onChange, date, onDa
           <div className="flex items-center justify-between gap-1.5 w-full">
             <BrandLogo />
             <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-              <SyncBadge />
+              <OfflineBadge />
+              {leading}
               <DateSelector date={date} onChange={onDateChange} />
               <AccountMenu menu={menu} />
             </div>
@@ -109,15 +112,10 @@ export function AppShell<T extends string>({ tabs, current, onChange, date, onDa
   );
 }
 
-function SyncBadge() {
+/** Chỉ hiện cảnh báo khi mất mạng; trạng thái đồng bộ bình thường được ẩn để thanh Header gọn gàng. */
+function OfflineBadge() {
   const online = useOnline();
-  return online ? (
-    <div className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200/80 shrink-0 select-none" title="Đồng bộ thời gian thực với Cloud Firestore & Folder Web App VHMT trên Google Drive">
-      <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0 animate-pulse" />
-      <span className="hidden sm:inline">Realtime</span>
-      <Cloud className="w-3 h-3 text-emerald-600 shrink-0 hidden xs:inline" />
-    </div>
-  ) : (
+  return online ? null : (
     <div className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg text-[11px] font-semibold bg-orange-50 text-orange-700 border border-orange-200 shrink-0 select-none" title="Mất mạng - phiếu lưu trên máy, có mạng sẽ tự gửi">
       <CloudOff className="w-3 h-3 shrink-0" />
       <span className="hidden sm:inline">Mất mạng</span>
@@ -143,11 +141,10 @@ function AccountMenu({ menu }: { menu: MenuItem[] }) {
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
-        className="min-h-[30px] sm:min-h-[34px] px-1.5 sm:px-2 py-1 rounded-xl border border-emerald-300 bg-emerald-50 hover:brightness-95 active:scale-95 flex items-center gap-1 shadow-2xs transition"
+        className="w-[34px] h-[34px] rounded-xl border border-emerald-300 bg-emerald-50 hover:brightness-95 active:scale-95 flex items-center justify-center shadow-2xs transition"
         aria-label={`Tài khoản: ${name}`}
       >
-        <Avatar name={name} photoURL={user?.photoURL ?? undefined} size={22} />
-        <ChevronDown className={`w-3.5 h-3.5 text-emerald-800 opacity-75 transition-transform ${open ? 'rotate-180' : ''}`} />
+        <Avatar name={name} photoURL={user?.photoURL ?? undefined} size={24} />
       </button>
       {open && (
         <div className="absolute right-0 mt-2 w-64 rounded-2xl bg-white border border-slate-200 shadow-xl p-2 z-50">
