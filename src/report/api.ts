@@ -23,6 +23,7 @@ import {
   type Schedules,
 } from './compute';
 import { DRIVE_FILE_ID, DRIVE_FILE_NAME, DRIVE_FOLDER_ID, type DaySyncPayload } from './driveWorkbook';
+import { isValidIsoDateKey, type ExportDateRange } from './exportRange';
 import { useDayEntries, type Reviewer } from '../entries/api';
 import { isActive, type Entry, type PauseRecord } from '../entries/model';
 
@@ -70,13 +71,19 @@ export function useDay(date: string): DayInfo | null {
   return info;
 }
 
-export function useSchedules(date: string): Schedules {
-  const [schedules, setSchedules] = useState<Schedules>({});
+export function useSchedulesState(date: string): { schedules: Schedules; loading: boolean } {
+  const [state, setState] = useState<{ date: string; schedules: Schedules; loaded: boolean }>({
+    date,
+    schedules: {},
+    loaded: false,
+  });
   useEffect(() => {
-    setSchedules({});
-    return onSnapshot(
+    let active = true;
+    setState({ date, schedules: {}, loaded: false });
+    const unsub = onSnapshot(
       collection(db, 'days', date, 'schedules'),
       (snap) => {
+        if (!active) return;
         const out: Schedules = {};
         for (const d of snap.docs) {
           const id = Number(d.id);
@@ -89,12 +96,27 @@ export function useSchedules(date: string): Schedules {
             pauseLogs: Array.isArray(v.pauseLogs) ? (v.pauseLogs as PauseRecord[]) : undefined,
           };
         }
-        setSchedules(out);
+        setState({ date, schedules: out, loaded: true });
       },
-      (e) => console.warn('Không đọc được giờ chạy:', e),
+      (e) => {
+        if (!active) return;
+        console.warn('Không đọc được giờ chạy:', e);
+        setState({ date, schedules: {}, loaded: true });
+      },
     );
+    return () => {
+      active = false;
+      unsub();
+    };
   }, [date]);
-  return schedules;
+  return {
+    schedules: state.date === date ? state.schedules : {},
+    loading: state.date !== date || !state.loaded,
+  };
+}
+
+export function useSchedules(date: string): Schedules {
+  return useSchedulesState(date).schedules;
 }
 
 const dayRef = (date: string) => doc(db, 'days', date);
@@ -212,14 +234,14 @@ export async function syncDayToGoogleDrive(
  */
 export function useRealtimeDriveSync(date: string, actor: Reviewer) {
   const day = useDay(date);
-  const schedules = useSchedules(date);
+  const { schedules, loading: schedulesLoading } = useSchedulesState(date);
   const { entries } = useDayEntries(date);
   const webhookUrl = useSheetsWebhook();
   const lastFingerprintRef = useRef<string | null>(null);
   const loadedDateRef = useRef<string | null>(null);
 
   const payload = useMemo<DaySyncPayload | null>(() => {
-    if (!day || entries === null) return null;
+    if (!day || entries === null || schedulesLoading) return null;
     const matrix = buildMatrix(entries, (s) => isActive(s));
     const totalPassengers = matrixTotal(matrix).passengers;
     const freeGateVisitors = resolveFreeGate(
@@ -239,11 +261,11 @@ export function useRealtimeDriveSync(date: string, actor: Reviewer) {
       schedules,
       closed: day.closed,
     };
-  }, [date, day, entries, schedules]);
+  }, [date, day, entries, schedules, schedulesLoading]);
 
-  useEffect(() => {
-    if (!payload) return;
-    const fp = JSON.stringify({
+  const fingerprint = useMemo<string | null>(() => {
+    if (!payload) return null;
+    return JSON.stringify({
       date: payload.date,
       totalPassengers: payload.totalPassengers,
       matrix: payload.matrix,
@@ -251,23 +273,38 @@ export function useRealtimeDriveSync(date: string, actor: Reviewer) {
       schedules: payload.schedules,
       closed: payload.closed,
     });
+  }, [payload]);
+
+  const latestPayloadRef = useRef<DaySyncPayload | null>(payload);
+  latestPayloadRef.current = payload;
+  const latestWebhookRef = useRef<string | null>(webhookUrl);
+  latestWebhookRef.current = webhookUrl;
+  const latestActorRef = useRef<Reviewer>(actor);
+  latestActorRef.current = actor;
+
+  useEffect(() => {
+    const currentPayload = latestPayloadRef.current;
+    if (!currentPayload || !fingerprint) return;
 
     // Lần đầu tiên nạp dữ liệu của ngày -> chỉ ghi nhận trạng thái gốc, chưa bắn sync thừa
-    if (loadedDateRef.current !== payload.date) {
-      loadedDateRef.current = payload.date;
-      lastFingerprintRef.current = fp;
+    if (loadedDateRef.current !== currentPayload.date) {
+      loadedDateRef.current = currentPayload.date;
+      lastFingerprintRef.current = fingerprint;
       return;
     }
 
-    if (lastFingerprintRef.current === fp) return;
-    lastFingerprintRef.current = fp;
+    if (lastFingerprintRef.current === fingerprint) return;
 
+    const scheduledFingerprint = fingerprint;
     const timer = window.setTimeout(() => {
-      void syncDayToGoogleDrive(payload, webhookUrl, actor);
+      const dispatchPayload = latestPayloadRef.current;
+      if (!dispatchPayload) return;
+      lastFingerprintRef.current = scheduledFingerprint;
+      void syncDayToGoogleDrive(dispatchPayload, latestWebhookRef.current, latestActorRef.current);
     }, 1200);
 
     return () => window.clearTimeout(timer);
-  }, [payload, webhookUrl, actor]);
+  }, [fingerprint]);
 }
 
 function toEntry(snap: DocumentSnapshot): Entry {
@@ -416,29 +453,46 @@ const BASELINE_PAYLOADS: Record<string, DaySyncPayload> = {
 };
 
 /**
- * Tập hợp dữ liệu của TẤT CẢ các ngày đã nhập trong hệ thống để xuất báo cáo Excel hoàn chỉnh.
- * Tự động kết hợp dữ liệu live của ngày hiện tại với toàn bộ các ngày lịch sử trong Firestore.
+ * Tập hợp dữ liệu các ngày đã nhập trong hệ thống để xuất báo cáo Excel.
+ * Hỗ trợ lọc theo khung thời gian [fromDate, toDate] hoặc xuất toàn bộ.
  */
-export async function fetchAllEnteredDays(currentLivePayload?: DaySyncPayload): Promise<DaySyncPayload[]> {
+export async function fetchAllEnteredDays(
+  currentLivePayload?: DaySyncPayload,
+  range?: ExportDateRange,
+): Promise<DaySyncPayload[]> {
   const dateSet = new Set<string>();
+  const hasRange = Boolean(
+    range &&
+      isValidIsoDateKey(range.fromDate) &&
+      isValidIsoDateKey(range.toDate) &&
+      range.fromDate <= range.toDate,
+  );
+  const inRange = (dStr: string) =>
+    !hasRange || (dStr >= range!.fromDate && dStr <= range!.toDate);
 
-  dateSet.add('2026-11-06');
-  dateSet.add('2026-11-07');
-  dateSet.add('2026-11-09');
-
-  if (currentLivePayload?.date) {
+  if (currentLivePayload?.date && inRange(currentLivePayload.date)) {
     dateSet.add(currentLivePayload.date);
   }
 
+  let hasLiveFirestoreDocs = false;
   try {
     const daysSnap = await getDocs(collection(db, 'days'));
+    hasLiveFirestoreDocs = daysSnap.docs.length > 0;
     for (const d of daysSnap.docs) {
-      if (/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(d.id)) {
+      if (/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(d.id) && inRange(d.id)) {
         dateSet.add(d.id);
       }
     }
   } catch (e) {
     console.warn('Không thể truy vấn collection days:', e);
+  }
+
+  if (!hasLiveFirestoreDocs) {
+    for (const baseDate of Object.keys(BASELINE_PAYLOADS)) {
+      if (inRange(baseDate)) {
+        dateSet.add(baseDate);
+      }
+    }
   }
 
   const sortedDates = Array.from(dateSet).sort();
@@ -496,31 +550,26 @@ export async function fetchAllEnteredDays(currentLivePayload?: DaySyncPayload): 
         (s) => s.openTime || s.closeTime || s.pausedMinutes > 0 || (s.pauseLogs?.length ?? 0) > 0,
       );
       const isClosed = rawDay.closed === true;
-      const isBaseline = dStr === '2026-11-06' || dStr === '2026-11-07' || dStr === '2026-11-09';
 
-      if (hasEntries || hasMeta || hasSchedules || isClosed || isBaseline) {
-        if (isBaseline && totalPassengers === 0 && BASELINE_PAYLOADS[dStr] && BASELINE_PAYLOADS[dStr]!.totalPassengers > 0) {
-          payloads.push(BASELINE_PAYLOADS[dStr]!);
-        } else {
-          payloads.push({
-            date: dStr,
-            matrix,
-            totalPassengers,
-            meta: {
-              ...dayMeta,
-              freeGateVisitors,
-            },
-            schedules,
-            closed: isClosed,
-          });
-        }
+      if (hasEntries || hasMeta || hasSchedules || isClosed) {
+        payloads.push({
+          date: dStr,
+          matrix,
+          totalPassengers,
+          meta: {
+            ...dayMeta,
+            freeGateVisitors,
+          },
+          schedules,
+          closed: isClosed,
+        });
         loaded = true;
       }
     } catch (e) {
       console.warn(`Lỗi khi nạp ngày ${dStr}:`, e);
     }
 
-    if (!loaded && BASELINE_PAYLOADS[dStr]) {
+    if (!loaded && !hasLiveFirestoreDocs && BASELINE_PAYLOADS[dStr]) {
       payloads.push(BASELINE_PAYLOADS[dStr]!);
     }
   }

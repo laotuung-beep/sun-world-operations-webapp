@@ -4,10 +4,16 @@ import { clockVN } from '../time';
 import { ALL_LINES, META_LABEL, sumLines, type DayMeta, type Matrix, type ReportMetrics, type Schedules } from './compute';
 import {
   DRIVE_FILE_NAME,
+  filterWorkbookByDateRange,
   reconcileClosedDaysWithoutCounterRevenue,
   upsertDayIntoExcelWorkbook,
   type DaySyncPayload,
 } from './driveWorkbook';
+import {
+  buildExportFileName,
+  validateExportDateRange,
+  type ExportDateRange,
+} from './exportRange';
 
 function saveBlob(blob: Blob, filename: string) {
   const url = URL.createObjectURL(blob);
@@ -19,7 +25,7 @@ function saveBlob(blob: Blob, filename: string) {
 }
 
 /**
- * Xuất dữ liệu chuẩn 3 Sheet (MA TRẬN GIỜ, Báo Cáo Tổng Hợp, Thời gian vận hành)
+ * Xuất báo cáo chuẩn 3 Sheet (MA TRẬN GIỜ, Báo Cáo Tổng Hợp, Thời gian vận hành)
  * đồng bộ 100% với file Bao_Cao_van_hanh_Mang_Truot.xlsx trên Google Drive (Folder Web App VHMT).
  */
 export async function exportExcel(opts: {
@@ -31,7 +37,22 @@ export async function exportExcel(opts: {
   entries: Entry[];
   closed: boolean;
   allDaysPayloads?: DaySyncPayload[];
-}): Promise<void> {
+  dateRange?: ExportDateRange;
+  fullExport?: boolean;
+}): Promise<{ fileName: string }> {
+  const isRanged = Boolean(opts.dateRange && !opts.fullExport);
+  if (isRanged && opts.dateRange) {
+    const check = validateExportDateRange({
+      fullExport: false,
+      fromDate: opts.dateRange.fromDate,
+      toDate: opts.dateRange.toDate,
+    });
+    if (!check.valid) {
+      throw new Error(check.error);
+    }
+  }
+
+  const fileName = isRanged ? buildExportFileName(opts.dateRange) : buildExportFileName();
   const { default: ExcelJS } = await import('exceljs');
   const wb = new ExcelJS.Workbook();
   wb.creator = 'Vận Hành Máng Trượt';
@@ -50,32 +71,81 @@ export async function exportExcel(opts: {
 
   if (loadedMaster) {
     if (opts.allDaysPayloads && opts.allDaysPayloads.length > 0) {
-      const sorted = [...opts.allDaysPayloads].sort((a, b) => a.date.localeCompare(b.date));
+      const filtered = isRanged && opts.dateRange
+        ? opts.allDaysPayloads.filter(
+            (p) => p.date >= opts.dateRange!.fromDate && p.date <= opts.dateRange!.toDate,
+          )
+        : opts.allDaysPayloads;
+      const sorted = [...filtered].sort((a, b) => a.date.localeCompare(b.date));
       for (const p of sorted) {
-        upsertDayIntoExcelWorkbook(wb, p);
+        upsertDayIntoExcelWorkbook(wb, p, { preserveHistorical: true });
       }
-      reconcileClosedDaysWithoutCounterRevenue(wb);
+      if (isRanged && opts.dateRange) {
+        reconcileClosedDaysWithoutCounterRevenue(wb, {
+          fromDate: opts.dateRange.fromDate,
+          toDate: opts.dateRange.toDate,
+          fillMissingDates: true,
+        });
+        filterWorkbookByDateRange(wb, opts.dateRange.fromDate, opts.dateRange.toDate);
+      } else if (opts.fullExport) {
+        reconcileClosedDaysWithoutCounterRevenue(wb, { fillMissingDates: true });
+      } else {
+        reconcileClosedDaysWithoutCounterRevenue(wb);
+      }
+    } else if (isRanged && opts.dateRange) {
+      if (opts.date >= opts.dateRange.fromDate && opts.date <= opts.dateRange.toDate) {
+        const schedulesMap: Schedules = opts.schedules ?? {
+          1: opts.metrics.mangs[0]?.schedule,
+          2: opts.metrics.mangs[1]?.schedule,
+          3: opts.metrics.mangs[2]?.schedule,
+        };
+        upsertDayIntoExcelWorkbook(
+          wb,
+          {
+            date: opts.date,
+            matrix: opts.matrix,
+            totalPassengers: opts.metrics.total.passengers,
+            meta: opts.meta,
+            schedules: schedulesMap,
+            closed: opts.closed,
+          },
+          { preserveHistorical: true },
+        );
+      }
+      reconcileClosedDaysWithoutCounterRevenue(wb, {
+        fromDate: opts.dateRange.fromDate,
+        toDate: opts.dateRange.toDate,
+        fillMissingDates: true,
+      });
+      filterWorkbookByDateRange(wb, opts.dateRange.fromDate, opts.dateRange.toDate);
     } else {
       const schedulesMap: Schedules = opts.schedules ?? {
         1: opts.metrics.mangs[0]?.schedule,
         2: opts.metrics.mangs[1]?.schedule,
         3: opts.metrics.mangs[2]?.schedule,
       };
-      upsertDayIntoExcelWorkbook(wb, {
-        date: opts.date,
-        matrix: opts.matrix,
-        totalPassengers: opts.metrics.total.passengers,
-        meta: opts.meta,
-        schedules: schedulesMap,
-        closed: opts.closed,
-      });
+      upsertDayIntoExcelWorkbook(
+        wb,
+        {
+          date: opts.date,
+          matrix: opts.matrix,
+          totalPassengers: opts.metrics.total.passengers,
+          meta: opts.meta,
+          schedules: schedulesMap,
+          closed: opts.closed,
+        },
+        { preserveHistorical: true },
+      );
+      if (opts.fullExport) {
+        reconcileClosedDaysWithoutCounterRevenue(wb, { fillMissingDates: true });
+      }
     }
     const buf = await wb.xlsx.writeBuffer();
     saveBlob(
       new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }),
-      DRIVE_FILE_NAME,
+      fileName,
     );
-    return;
+    return { fileName };
   }
 
   const bold = { bold: true };
@@ -158,8 +228,9 @@ export async function exportExcel(opts: {
   const buf = await wb.xlsx.writeBuffer();
   saveBlob(
     new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }),
-    DRIVE_FILE_NAME,
+    fileName,
   );
+  return { fileName };
 }
 
 /**

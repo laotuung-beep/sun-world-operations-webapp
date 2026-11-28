@@ -85,11 +85,11 @@ function Workspace({ access }: { access: Access }) {
   useEffect(() => writeLocal(TAB_KEY, current), [current]);
   useEffect(() => writeLocal(MANG_KEY, String(mang)), [mang]);
 
-  // Thông báo định kỳ vào Thứ 2 hàng tuần cho Admin để tải dữ liệu từ nút "Xuất dữ liệu" tại tab Báo Cáo Ca
+  // Thông báo định kỳ vào Thứ 2 hàng tuần cho Admin để tải dữ liệu từ nút "Xuất Báo cáo" tại tab Báo Cáo Ca
   useEffect(() => {
     if (!admin || !isMonday || mondayExportDone) return;
     const toastId = toast.info('📅 Nhắc lịch Thứ 2 hàng tuần (Admin): Tải dữ liệu báo cáo về máy', {
-      description: 'Vào tab Báo Cáo Ca và nhấn nút "Xuất dữ liệu" để tải file Bao_Cao_van_hanh_Mang_Truot.xlsx về máy.',
+      description: 'Vào tab Báo Cáo Ca và nhấn nút "Xuất Báo cáo" để tải file Bao_Cao_van_hanh_Mang_Truot.xlsx về máy.',
       duration: 12000,
       action: {
         label: 'Đến Báo Cáo Ca',

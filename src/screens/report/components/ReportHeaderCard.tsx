@@ -13,7 +13,7 @@ export interface ReportHeaderCardProps {
  * ReportHeaderCard (tinh gọn để ảnh gửi báo cáo sạch sẽ):
  * - Biểu tượng báo cáo đỏ đồng thời là nút Chốt ngày / Mở lại ngày (huy hiệu khóa ở góc, không xuất hiện trong ảnh chụp).
  * - Tiêu đề "BÁO CÁO VẬN HÀNH" + "Ngày DD/MM/YYYY".
- * - Hành động Gửi báo cáo / Xuất Excel nằm ở menu trên thanh Header.
+ * - Hành động Gửi báo cáo / Xuất Báo cáo nằm ở menu trên thanh Header.
  */
 export function ReportHeaderCard({ date, closed, canToggleClose, busyClose, onToggleClose }: ReportHeaderCardProps) {
   const [y, mo, d] = date.split('-');

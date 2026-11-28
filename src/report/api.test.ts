@@ -118,4 +118,25 @@ describe('R2: fetchAllEnteredDays schedule pauseLogs preservation', () => {
     expect(d12).toBeDefined();
     expect(d12!.schedules[1]!.pauseLogs).toHaveLength(1);
   });
+
+  it('filters Firestore days strictly to [fromDate, toDate] when range is passed to fetchAllEnteredDays', async () => {
+    getDocsMock.mockImplementation(async (ref: { path: string }) => {
+      if (ref.path === 'days') {
+        return { docs: [{ id: '2026-11-08' }, { id: '2026-11-10' }, { id: '2026-11-12' }] };
+      }
+      return { docs: [] };
+    });
+    getDocMock.mockImplementation(async (ref: { path: string }) => {
+      if (ref.path === 'days/2026-11-10') {
+        return { data: () => ({ counterRevenue: 80000000, closed: true }) };
+      }
+      return { data: () => ({ counterRevenue: 50000000, closed: true }) };
+    });
+
+    const days = await fetchAllEnteredDays(undefined, {
+      fromDate: '2026-11-09',
+      toDate: '2026-11-11',
+    });
+    expect(days.map((d) => d.date)).toEqual(['2026-11-10']);
+  });
 });

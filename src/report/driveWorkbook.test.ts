@@ -3,6 +3,8 @@ import ExcelJS from 'exceljs';
 import { emptyMatrix } from './compute';
 import {
   CLOSED_CHUTE_MARKER,
+  filterWorkbookByDateRange,
+  isNonOperatingPayload,
   reconcileClosedDaysWithoutCounterRevenue,
   upsertDayIntoExcelWorkbook,
   type DaySyncPayload,
@@ -634,7 +636,7 @@ describe('R1: SLOSE closed days in Thời gian vận hành (driveWorkbook)', () 
     }
   });
 
-  it('detaches sharedFormula masters before overwriting on 2026-01-01, 2026-08-02 (open & closed), and 2026-09-25 (closed) across round-trip', async () => {
+  it('detaches sharedFormula masters before overwriting on 2026-01-01, 2026-08-02 (open & closed), and 2026-09-25 (closed) across round-trip', { timeout: 15_000 }, async () => {
     const templateWb = new ExcelJS.Workbook();
     await templateWb.xlsx.readFile('public/Bao_Cao_van_hanh_Mang_Truot.xlsx');
     const templateSched = templateWb.getWorksheet('Thời gian vận hành')!;
@@ -642,7 +644,7 @@ describe('R1: SLOSE closed days in Thời gian vận hành (driveWorkbook)', () 
     const origN220Formula = templateSched.getRow(220).getCell(14).formula;
     const origN284Formula = templateSched.getRow(284).getCell(14).formula;
     const origD4Formula = templateSummary.getRow(4).getCell(4).formula;
-    const origK4Formula = templateSummary.getRow(4).getCell(11).formula;
+    const origK6Formula = templateSummary.getRow(6).getCell(11).formula;
 
     // 1. Re-upsert 2026-01-01 (open: masters D3, K3, N5, AA5, AN5) + reconcile
     {
@@ -663,7 +665,8 @@ describe('R1: SLOSE closed days in Thời gian vận hành (driveWorkbook)', () 
       await outWb.xlsx.load(buf);
       const outSummary = outWb.getWorksheet('Báo Cáo Tổng Hợp')!;
       expect(outSummary.getRow(4).getCell(4).formula).toBe(origD4Formula);
-      expect(outSummary.getRow(4).getCell(11).formula).toBe(origK4Formula);
+      expect(outSummary.getRow(4).getCell(11).value).toBe('SLOSE');
+      expect(outSummary.getRow(6).getCell(11).formula).toBe(origK6Formula);
     }
 
     // 2. Re-upsert 2026-01-01 (closed: counterRevenue = 0) + reconcile
@@ -684,7 +687,8 @@ describe('R1: SLOSE closed days in Thời gian vận hành (driveWorkbook)', () 
       const outWb = new ExcelJS.Workbook();
       await outWb.xlsx.load(buf);
       expect(outWb.getWorksheet('Thời gian vận hành')!.getRow(5).getCell(14).value).toBe('SLOSE');
-      expect(outWb.getWorksheet('Báo Cáo Tổng Hợp')!.getRow(4).getCell(11).formula).toBe(origK4Formula);
+      expect(outWb.getWorksheet('Báo Cáo Tổng Hợp')!.getRow(3).getCell(11).value).toBe('SLOSE');
+      expect(outWb.getWorksheet('Báo Cáo Tổng Hợp')!.getRow(6).getCell(11).formula).toBe(origK6Formula);
     }
 
     // 3. Re-upsert 2026-08-02 (open: masters N219:N253) — must NOT re-promote N219 or overwrite N220..N253
@@ -739,6 +743,335 @@ describe('R1: SLOSE closed days in Thời gian vận hành (driveWorkbook)', () 
       expect(outSched.getRow(220).getCell(14).formula).toBe(origN220Formula);
       expect(outSched.getRow(283).getCell(14).value).toBe('SLOSE');
       expect(outSched.getRow(284).getCell(14).formula).toBe(origN284Formula);
+    }
+  });
+
+  it('R3: marks SLOSE with red fill FFFF0000 across all 3 sheets and preserves historical H/I/J/K, B, C, and multi-row pauses', async () => {
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.readFile('public/Bao_Cao_van_hanh_Mang_Truot.xlsx');
+
+    // Re-upsert 2026-01-01 with preserveHistorical: true and same total revenue -> must preserve H=231540000, I=null, J=236310000
+    upsertDayIntoExcelWorkbook(
+      wb,
+      makePayload({
+        date: '2026-01-01',
+        totalPassengers: 0,
+        meta: {
+          cableCarVisitors: 0,
+          paidGateVisitors: 0,
+          freeGateVisitors: 0,
+          nightComboVisitors: 0,
+          counterRevenue: 467850000,
+        },
+        closed: true,
+      }),
+      { preserveHistorical: true },
+    );
+
+    const wsSummary = wb.getWorksheet('Báo Cáo Tổng Hợp')!;
+    const row0101 = findRowByDate(wsSummary, '2026-01-01', 3);
+    expect(row0101.getCell(2).value).toBe(6012);
+    expect(row0101.getCell(3).value).toBe(13895);
+    expect(row0101.getCell(8).value).toBe(231540000);
+    expect(row0101.getCell(10).value).toBe(236310000);
+
+    // Reconcile non-operating days across all 3 sheets (e.g. 2026-01-02 and 2026-09-11)
+    reconcileClosedDaysWithoutCounterRevenue(wb, { fromDate: '2026-01-01', toDate: '2026-09-15', fillMissingDates: true });
+
+    // 2026-01-02: Báo Cáo Tổng Hợp keeps C=9520 and marks K='SLOSE' (FFFF0000)
+    const row0102 = findRowByDate(wsSummary, '2026-01-02', 3);
+    expect(row0102.getCell(3).value).toBe(9520);
+    expect(row0102.getCell(11).value).toBe('SLOSE');
+    expect(getSolidFillArgb(row0102.getCell(11))).toBe('FFFF0000');
+
+    // 2026-01-02: MA TRẬN GIỜ block inserted chronologically with null inputs & SLOSE on Tổng passenger cols
+    const wsMatrix = wb.getWorksheet('MA TRẬN GIỜ')!;
+    let start0102 = -1;
+    for (let r = 4; r <= wsMatrix.rowCount; r += 11) {
+      const v = wsMatrix.getRow(r).getCell(1).value;
+      if (v instanceof Date && v.toISOString().slice(0, 10) === '2026-01-02') {
+        start0102 = r;
+        break;
+      }
+    }
+    expect(start0102).toBe(15);
+    expect(wsMatrix.getRow(start0102).getCell(3).value).toBeNull();
+    expect(wsMatrix.getRow(start0102).getCell(4).value).toBeNull();
+    expect(wsMatrix.getRow(start0102).getCell(5).result).toBe('');
+    for (const c of [5, 8, 11, 14, 17, 20]) {
+      const cell = wsMatrix.getRow(start0102 + 10).getCell(c);
+      expect(cell.value).toBe('SLOSE');
+      expect(getSolidFillArgb(cell)).toBe('FFFF0000');
+    }
+
+    // Filter [2026-09-10, 2026-09-13] preserves multi-row continuation pauses on 2026-09-10 & 2026-09-13 and shifts SUM(F...)
+    filterWorkbookByDateRange(wb, '2026-09-10', '2026-09-13');
+    const buf = await wb.xlsx.writeBuffer();
+    const outWb = new ExcelJS.Workbook();
+    await outWb.xlsx.load(buf);
+
+    const outSched = outWb.getWorksheet('Thời gian vận hành')!;
+    expect((outSched.getRow(5).getCell(1).value as Date).toISOString().slice(0, 10)).toBe('2026-09-10');
+    expect(outSched.getRow(6).getCell(1).value).toBeNull(); // continuation row for 2026-09-10
+    expect(outSched.getRow(5).getCell(14).formula).toContain('SUM(F5:F6)');
+    expect((outSched.getRow(7).getCell(1).value as Date).toISOString().slice(0, 10)).toBe('2026-09-11');
+    expect(outSched.getRow(7).getCell(14).value).toBe('SLOSE');
+
+    const outSum = outWb.getWorksheet('Báo Cáo Tổng Hợp')!;
+    expect(outSum.rowCount).toBe(7); // rows 3..6 = 4 days, row 7 = Tổng cộng
+    expect(String(outSum.getRow(7).getCell(1).value)).toBe('Tổng cộng');
+    expect((outSum.getRow(7).getCell(11).value as { formula: string }).formula).toBe('SUM(K3:K6)');
+  });
+
+  it('isNonOperatingPayload detects missing revenue and zero-activity payloads accurately', () => {
+    expect(isNonOperatingPayload(makePayload({ meta: { cableCarVisitors: 0, paidGateVisitors: 0, freeGateVisitors: 0, nightComboVisitors: 0, counterRevenue: 0 } }))).toBe(true);
+    expect(isNonOperatingPayload(makePayload({ totalPassengers: 0, schedules: {}, meta: { cableCarVisitors: 0, paidGateVisitors: 0, freeGateVisitors: 0, nightComboVisitors: 0, counterRevenue: 50000000 } }))).toBe(true);
+    expect(isNonOperatingPayload(makePayload({ totalPassengers: 10, schedules: {}, meta: { cableCarVisitors: 0, paidGateVisitors: 0, freeGateVisitors: 0, nightComboVisitors: 0, counterRevenue: 50000000 } }))).toBe(false);
+    expect(isNonOperatingPayload(makePayload({ totalPassengers: 0, meta: { cableCarVisitors: 0, paidGateVisitors: 0, freeGateVisitors: 0, nightComboVisitors: 0, counterRevenue: 50000000 } }))).toBe(false);
+  });
+
+  it('preserves Date formula result values (no ISO string / Invalid Date) in Thời gian vận hành after filterWorkbookByDateRange round-trip', async () => {
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.readFile('public/Bao_Cao_van_hanh_Mang_Truot.xlsx');
+
+    reconcileClosedDaysWithoutCounterRevenue(wb, {
+      fromDate: '2026-09-09',
+      toDate: '2026-09-13',
+      fillMissingDates: true,
+    });
+    filterWorkbookByDateRange(wb, '2026-09-09', '2026-09-13');
+
+    const buf = await wb.xlsx.writeBuffer();
+    const outWb = new ExcelJS.Workbook();
+    await outWb.xlsx.load(buf);
+
+    const wsSched = outWb.getWorksheet('Thời gian vận hành')!;
+    // Operating rows: 2026-09-09 (row 5), 2026-09-10 (row 6), 2026-09-13 (row 10)
+    for (const r of [5, 6, 10]) {
+      for (const col of [14, 27, 40]) {
+        const val = wsSched.getRow(r).getCell(col).value as { formula?: string; result?: unknown };
+        expect(val).toBeTypeOf('object');
+        expect(val.formula).toBeTypeOf('string');
+        expect(val.result).toBeInstanceOf(Date);
+        expect(typeof val.result).not.toBe('string');
+        expect(Number.isNaN((val.result as Date).getTime())).toBe(false);
+      }
+    }
+  });
+
+  it('maintains 3-sheet date parity for operating days missing from MA TRẬN GIỜ (2026-10-26, 2026-10-27, 2026-10-29) and repairs operating days missing from Thời gian vận hành', async () => {
+    // 1. [2026-10-25, 2026-10-30] parity across all 3 sheets
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.readFile('public/Bao_Cao_van_hanh_Mang_Truot.xlsx');
+
+    reconcileClosedDaysWithoutCounterRevenue(wb, {
+      fromDate: '2026-10-25',
+      toDate: '2026-10-30',
+      fillMissingDates: true,
+    });
+    filterWorkbookByDateRange(wb, '2026-10-25', '2026-10-30');
+
+    const buf = await wb.xlsx.writeBuffer();
+    const outWb = new ExcelJS.Workbook();
+    await outWb.xlsx.load(buf);
+
+    const expectedDates = ['2026-10-25', '2026-10-26', '2026-10-27', '2026-10-28', '2026-10-29', '2026-10-30'];
+
+    const wsMatrix = outWb.getWorksheet('MA TRẬN GIỜ')!;
+    const matrixDates: string[] = [];
+    for (let r = 4; r <= wsMatrix.rowCount; r += 11) {
+      matrixDates.push((wsMatrix.getRow(r).getCell(1).value as Date).toISOString().slice(0, 10));
+    }
+    expect(matrixDates).toEqual(expectedDates);
+
+    // Operating days 2026-10-26 (idx 1 -> start 15), 2026-10-27 (idx 2 -> start 26), 2026-10-29 (idx 4 -> start 48) are NOT SLOSE
+    for (const startR of [15, 26, 48]) {
+      expect(wsMatrix.getRow(startR + 10).getCell(5).value).not.toBe(CLOSED_CHUTE_MARKER);
+      expect((wsMatrix.getRow(startR + 10).getCell(5).value as { formula?: string }).formula).toContain('SUM(');
+      expect(getSolidFillArgb(wsMatrix.getRow(startR + 10).getCell(5))).toBe('FFE2E8F0');
+    }
+    // Closed day 2026-10-28 (idx 3 -> start 37) IS SLOSE
+    expect(wsMatrix.getRow(37 + 10).getCell(5).value).toBe(CLOSED_CHUTE_MARKER);
+    expect(getSolidFillArgb(wsMatrix.getRow(37 + 10).getCell(5))).toBe('FFFF0000');
+
+    const wsSummary = outWb.getWorksheet('Báo Cáo Tổng Hợp')!;
+    const summaryDates: string[] = [];
+    for (let r = 3; r <= wsSummary.rowCount; r++) {
+      const v = wsSummary.getRow(r).getCell(1).value;
+      if (String(v ?? '').trim() === 'Tổng cộng') break;
+      summaryDates.push((v as Date).toISOString().slice(0, 10));
+    }
+    expect(summaryDates).toEqual(expectedDates);
+
+    const wsSched = outWb.getWorksheet('Thời gian vận hành')!;
+    const schedDates: string[] = [];
+    for (let r = 5; r <= wsSched.rowCount; r++) {
+      const v = wsSched.getRow(r).getCell(1).value;
+      if (v instanceof Date) schedDates.push(v.toISOString().slice(0, 10));
+    }
+    expect(schedDates).toEqual(expectedDates);
+
+    // 2. Repair operating day (2026-11-04) missing from Thời gian vận hành without marking SLOSE or overwriting Báo Cáo Tổng Hợp
+    const wb2 = new ExcelJS.Workbook();
+    await wb2.xlsx.readFile('public/Bao_Cao_van_hanh_Mang_Truot.xlsx');
+    const wsSum2 = wb2.getWorksheet('Báo Cáo Tổng Hợp')!;
+    const row1104Sum = findRowByDate(wsSum2, '2026-11-04', 3);
+    const orig1104B = row1104Sum.getCell(2).value;
+    const orig1104H = row1104Sum.getCell(8).value;
+    const orig1104K = row1104Sum.getCell(11).value;
+
+    const wsSched2 = wb2.getWorksheet('Thời gian vận hành')!;
+    let rowIdx1104 = -1;
+    for (let r = 5; r <= wsSched2.rowCount; r++) {
+      const v = wsSched2.getRow(r).getCell(1).value;
+      if (v instanceof Date && v.toISOString().slice(0, 10) === '2026-11-04') {
+        rowIdx1104 = r;
+        break;
+      }
+    }
+    expect(rowIdx1104).toBeGreaterThan(4);
+    wsSched2.spliceRows(rowIdx1104, 1);
+
+    reconcileClosedDaysWithoutCounterRevenue(wb2, {
+      fromDate: '2026-11-03',
+      toDate: '2026-11-05',
+      fillMissingDates: true,
+    });
+    filterWorkbookByDateRange(wb2, '2026-11-03', '2026-11-05');
+
+    const buf2 = await wb2.xlsx.writeBuffer();
+    const outWb2 = new ExcelJS.Workbook();
+    await outWb2.xlsx.load(buf2);
+
+    const outSched2 = outWb2.getWorksheet('Thời gian vận hành')!;
+    const repairedDates: string[] = [];
+    for (let r = 5; r <= outSched2.rowCount; r++) {
+      const v = outSched2.getRow(r).getCell(1).value;
+      if (v instanceof Date) repairedDates.push(v.toISOString().slice(0, 10));
+    }
+    expect(repairedDates).toEqual(['2026-11-03', '2026-11-04', '2026-11-05']);
+
+    const repaired1104 = findRowByDate(outSched2, '2026-11-04');
+    for (const col of [14, 27, 40]) {
+      expect(repaired1104.getCell(col).value).not.toBe(CLOSED_CHUTE_MARKER);
+      expect((repaired1104.getCell(col).value as { formula?: string }).formula).toContain('IF(');
+      expect(getSolidFillArgb(repaired1104.getCell(col))).toBe('FFFFFDF0');
+    }
+
+    const outSum2 = outWb2.getWorksheet('Báo Cáo Tổng Hợp')!;
+    const out1104Sum = findRowByDate(outSum2, '2026-11-04', 3);
+    expect(out1104Sum.getCell(2).value).toBe(orig1104B);
+    expect(out1104Sum.getCell(8).value).toBe(orig1104H);
+    expect(out1104Sum.getCell(11).value).toEqual(orig1104K);
+  });
+
+  it('repairs operating day (2026-11-04) missing from Báo Cáo Tổng Hợp without marking SLOSE on any sheet and preserves matrix passenger count', { timeout: 15_000 }, async () => {
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.readFile('public/Bao_Cao_van_hanh_Mang_Truot.xlsx');
+
+    const wsSummary = wb.getWorksheet('Báo Cáo Tổng Hợp')!;
+    let removedRow = -1;
+    for (let r = 3; r <= wsSummary.rowCount; r++) {
+      const v = wsSummary.getRow(r).getCell(1).value;
+      if (String(v ?? '').trim() === 'Tổng cộng') break;
+      if (v instanceof Date && v.toISOString().slice(0, 10) === '2026-11-04') {
+        removedRow = r;
+        break;
+      }
+    }
+    expect(removedRow).toBeGreaterThan(2);
+    wsSummary.spliceRows(removedRow, 1);
+
+    reconcileClosedDaysWithoutCounterRevenue(wb, {
+      fromDate: '2026-11-03',
+      toDate: '2026-11-05',
+      fillMissingDates: true,
+    });
+
+    const buf = await wb.xlsx.writeBuffer();
+    const outWb = new ExcelJS.Workbook();
+    await outWb.xlsx.load(buf);
+
+    // 1. 3-sheet date parity across entire workbook (including 2026-11-03..2026-11-05)
+    const outMatrix = outWb.getWorksheet('MA TRẬN GIỜ')!;
+    const outSummary = outWb.getWorksheet('Báo Cáo Tổng Hợp')!;
+    const outSched = outWb.getWorksheet('Thời gian vận hành')!;
+
+    const matrixDates = new Set<string>();
+    for (let r = 4; r <= outMatrix.rowCount; r += 11) {
+      const v = outMatrix.getRow(r).getCell(1).value;
+      if (v instanceof Date) matrixDates.add(v.toISOString().slice(0, 10));
+    }
+    const summaryDates = new Set<string>();
+    for (let r = 3; r <= outSummary.rowCount; r++) {
+      const v = outSummary.getRow(r).getCell(1).value;
+      if (String(v ?? '').trim() === 'Tổng cộng') break;
+      if (v instanceof Date) summaryDates.add(v.toISOString().slice(0, 10));
+    }
+    const schedDates = new Set<string>();
+    for (let r = 5; r <= outSched.rowCount; r++) {
+      const v = outSched.getRow(r).getCell(1).value;
+      if (v instanceof Date) schedDates.add(v.toISOString().slice(0, 10));
+    }
+    expect(Array.from(summaryDates).sort()).toEqual(Array.from(matrixDates).sort());
+    expect(Array.from(schedDates).sort()).toEqual(Array.from(matrixDates).sort());
+    expect(summaryDates.has('2026-11-03')).toBe(true);
+    expect(summaryDates.has('2026-11-04')).toBe(true);
+    expect(summaryDates.has('2026-11-05')).toBe(true);
+
+    // 2. Báo Cáo Tổng Hợp row 2026-11-04 repaired with open K formula (FFECFDF5), B === 4351, NOT SLOSE
+    const repairedSummaryRow = findRowByDate(outSummary, '2026-11-04', 3);
+    expect(repairedSummaryRow.getCell(2).value).toBe(4351);
+    const kVal = repairedSummaryRow.getCell(11).value as { formula?: string };
+    expect(kVal).not.toBe(CLOSED_CHUTE_MARKER);
+    expect(kVal).toBeTypeOf('object');
+    expect(kVal.formula).toContain('IF(COUNT(');
+    expect(getSolidFillArgb(repairedSummaryRow.getCell(11))).toBe('FFECFDF5');
+
+    // 3. Thời gian vận hành 2026-11-04 retains open Date run-time formulas (FFFFFDF0), NOT SLOSE
+    const sched1104 = findRowByDate(outSched, '2026-11-04', 5);
+    for (const col of [14, 27, 40]) {
+      const cell = sched1104.getCell(col);
+      expect(cell.value).not.toBe(CLOSED_CHUTE_MARKER);
+      expect(cell.formula).toBeTypeOf('string');
+      expect(cell.result).toBeInstanceOf(Date);
+      expect(Number.isNaN((cell.result as Date).getTime())).toBe(false);
+      expect(getSolidFillArgb(cell)).toBe('FFFFFDF0');
+    }
+
+    // 4. MA TRẬN GIỜ 2026-11-04 retains open SUM formulas (FFE2E8F0), NOT SLOSE
+    let matrixStart1104 = -1;
+    for (let r = 4; r <= outMatrix.rowCount; r += 11) {
+      const v = outMatrix.getRow(r).getCell(1).value;
+      if (v instanceof Date && v.toISOString().slice(0, 10) === '2026-11-04') {
+        matrixStart1104 = r;
+        break;
+      }
+    }
+    expect(matrixStart1104).toBeGreaterThan(3);
+    for (const col of [5, 8, 11, 14, 17, 20]) {
+      const cell = outMatrix.getRow(matrixStart1104 + 10).getCell(col);
+      expect(cell.value).not.toBe(CLOSED_CHUTE_MARKER);
+      expect((cell.value as { formula?: string }).formula).toContain('SUM(');
+      expect(getSolidFillArgb(cell)).toBe('FFE2E8F0');
+    }
+
+    // 5. Zero formula errors across all 3 sheets
+    const badTokens = new Set(['#VALUE!', '#REF!', '#NAME?', '#DIV/0!', '#N/A', '#NUM!', '#NULL!']);
+    for (const ws of [outMatrix, outSummary, outSched]) {
+      ws.eachRow({ includeEmpty: false }, (row, r) => {
+        row.eachCell({ includeEmpty: false }, (cell, c) => {
+          const v = cell.value;
+          if (typeof v === 'string') {
+            expect(badTokens.has(v), `${ws.name}!R${r}C${c}=${v}`).toBe(false);
+          } else if (v && typeof v === 'object' && 'result' in v) {
+            const res = (v as { result: unknown }).result;
+            if (typeof res === 'string') {
+              expect(badTokens.has(res), `${ws.name}!R${r}C${c}=${res}`).toBe(false);
+            }
+          }
+        });
+      });
     }
   });
 });

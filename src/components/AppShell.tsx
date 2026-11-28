@@ -27,7 +27,7 @@ interface Props<T extends string> {
   date: string;
   onDateChange: (date: string) => void;
   menu?: MenuItem[];
-  /** Phần tử đặt bên trái khung ngày tháng trên thanh Header (vd. menu Gửi báo cáo / Xuất Excel). */
+  /** Phần tử đặt bên trái khung ngày tháng trên thanh Header (vd. menu Gửi báo cáo / Xuất Báo cáo). */
   leading?: ReactNode;
   children: ReactNode;
 }

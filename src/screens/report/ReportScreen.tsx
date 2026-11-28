@@ -27,6 +27,7 @@ import { ReportHeaderCard } from './components/ReportHeaderCard';
 import { RevenueHeroCard } from './components/RevenueHeroCard';
 import { OperationalKpiCard } from './components/OperationalKpiCard';
 import { ReconciliationGrid } from './components/ReconciliationGrid';
+import { ExportReportModal, type ExportReportSelection } from './components/ExportReportModal';
 import { useGrowthRates } from './components/useGrowthRates';
 
 const fmt = new Intl.NumberFormat('vi-VN');
@@ -58,6 +59,7 @@ export function ReportScreen({
   const { entries } = useDayEntries(date);
   const captureRef = useRef<HTMLDivElement>(null);
   const [busy, setBusy] = useState<'close' | 'excel' | 'image' | null>(null);
+  const [exportModalOpen, setExportModalOpen] = useState(false);
 
   const isAdmin = access ? canManageUsers(access) : false;
   const all = entries ?? [];
@@ -111,11 +113,14 @@ export function ReportScreen({
     return metrics.mangs.filter((m) => m.totals.rides > 0).length;
   }, [metrics]);
 
-  // Menu trên thanh Header (Gửi báo cáo / Xuất Excel) gọi vào các hàm mới nhất qua ref
-  const actionsRef = useRef<{ image: () => void; excel: () => void }>({ image: () => {}, excel: () => {} });
+  // Menu trên thanh Header (Gửi báo cáo / Xuất Báo cáo) gọi vào các hàm mới nhất qua ref
+  const actionsRef = useRef<{ image: () => void; openExport: () => void }>({
+    image: () => {},
+    openExport: () => {},
+  });
   useEffect(() => {
     const onShare = () => actionsRef.current.image();
-    const onExport = () => actionsRef.current.excel();
+    const onExport = () => actionsRef.current.openExport();
     window.addEventListener(REPORT_SHARE_EVENT, onShare);
     window.addEventListener(REPORT_EXPORT_EVENT, onExport);
     return () => {
@@ -171,7 +176,11 @@ export function ReportScreen({
       else if (how === 'downloaded') toast.success('Đã tải ảnh báo cáo về máy.');
     });
 
-  const excel = () =>
+  const openExportModal = () => {
+    setExportModalOpen(true);
+  };
+
+  const handleConfirmExport = (selection: ExportReportSelection) =>
     run('excel', async () => {
       const { exportExcel } = await import('../../report/exporters');
       const { fetchAllEnteredDays } = await import('../../report/api');
@@ -183,8 +192,11 @@ export function ReportScreen({
         schedules,
         closed,
       };
-      const allDays = await fetchAllEnteredDays(livePayload);
-      await exportExcel({
+      const dateRange = selection.fullExport
+        ? undefined
+        : { fromDate: selection.fromDate, toDate: selection.toDate };
+      const allDays = await fetchAllEnteredDays(livePayload, dateRange);
+      const { fileName } = await exportExcel({
         date,
         matrix,
         metrics,
@@ -193,13 +205,16 @@ export function ReportScreen({
         entries: all,
         closed,
         allDaysPayloads: allDays,
+        dateRange,
+        fullExport: selection.fullExport,
       });
+      setExportModalOpen(false);
       void syncDayToGoogleDrive(livePayload, webhookUrl, actor);
       onMondayExportCompleted?.();
-      toast.success(`Đã xuất dữ liệu (${DRIVE_FILE_NAME}) về máy.`);
+      toast.success(`Đã xuất báo cáo (${fileName}) về máy.`);
     });
 
-  actionsRef.current = { image, excel };
+  actionsRef.current = { image, openExport: openExportModal };
 
   return (
     <div className="max-w-4xl mx-auto space-y-3.5 pb-16">
@@ -219,13 +234,13 @@ export function ReportScreen({
                 Thông báo Thứ 2 hàng tuần (Admin): Tải file báo cáo về máy
               </p>
               <p className="text-[11px] font-medium text-emerald-800 mt-0.5 leading-snug">
-                Nhấn biểu tượng chia sẻ trên thanh trên → <strong>Xuất Excel</strong>, hoặc nút bên cạnh, để tải file <strong>{DRIVE_FILE_NAME}</strong> (đồng bộ từ Folder Web App VHMT) về máy lưu trữ định kỳ đầu tuần.
+                Nhấn biểu tượng chia sẻ trên thanh trên → <strong>Xuất Báo cáo</strong>, hoặc nút bên cạnh, để tải file <strong>{DRIVE_FILE_NAME}</strong> (đồng bộ từ Folder Web App VHMT) về máy lưu trữ định kỳ đầu tuần.
               </p>
             </div>
           </div>
           <button
             type="button"
-            onClick={excel}
+            onClick={openExportModal}
             disabled={busy === 'excel'}
             className="h-9 px-3.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-xs inline-flex items-center justify-center gap-1.5 shrink-0 active:scale-[0.98] transition shadow-2xs cursor-pointer"
           >
@@ -333,6 +348,14 @@ export function ReportScreen({
           </div>
         </div>
       </div>
+
+      <ExportReportModal
+        open={exportModalOpen}
+        defaultDate={date}
+        busy={busy === 'excel'}
+        onClose={() => setExportModalOpen(false)}
+        onConfirm={handleConfirmExport}
+      />
     </div>
   );
 }

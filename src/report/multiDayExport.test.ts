@@ -143,22 +143,24 @@ describe('Multi-Day Excel Export Integration with public template', () => {
     const wsMatrix = wb.getWorksheet('MA TRẬN GIỜ');
     expect(wsMatrix).toBeDefined();
 
-    // Verify 09/11/2026 has block with operating slots populated
+    // Verify 09/11/2026 (non-operating: counterRevenue=0) has null slot inputs and SLOSE (FFFF0000) on Tổng passenger cols
     let found09 = false;
     for (let r = 4; r <= wsMatrix!.rowCount; r += 11) {
       const d = toDateStr(wsMatrix!.getRow(r).getCell(1).value);
       if (d === '2026-11-09') {
         found09 = true;
-        // Check slot 08:30 (operating for M1, M2, M3)
         const opRow = wsMatrix!.getRow(r); // slot 08:30
-        expect(opRow.getCell(3).value).toBe(0); // single
-        expect(opRow.getCell(4).value).toBe(0); // double
-        expect(opRow.getCell(5).result).toBe(0); // passengers result is 0 (not empty string)
+        expect(opRow.getCell(3).value).toBeNull(); // single
+        expect(opRow.getCell(4).value).toBeNull(); // double
+        expect(opRow.getCell(5).result).toBe(''); // IF(COUNT(...)>0, ..., "") evaluates safely to ""
 
         // Check Total row of this block (r + 10)
         const sumRow = wsMatrix!.getRow(r + 10);
         expect(sumRow.getCell(2).value).toBe('Tổng');
-        expect(sumRow.getCell(3).result).toBe(0); // sum of rides is 0 (not empty string)
+        for (const col of [5, 8, 11, 14, 17, 20]) {
+          expect(sumRow.getCell(col).value).toBe('SLOSE');
+          expect((sumRow.getCell(col).fill as ExcelJS.FillPattern)?.fgColor?.argb).toBe('FFFF0000');
+        }
         break;
       }
     }

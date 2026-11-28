@@ -7,7 +7,7 @@ export const REPORT_EXPORT_EVENT = 'mt:report-export';
 
 /**
  * Icon menu bên trái khung ngày tháng (chỉ hiện ở tab Báo Cáo Ca):
- * gom 2 hành động "Gửi báo cáo" và "Xuất Excel" để thẻ báo cáo gọn gàng khi chụp gửi.
+ * gom 2 hành động "Gửi báo cáo" và "Xuất Báo cáo" để thẻ báo cáo gọn gàng khi chụp gửi.
  */
 export function ReportActionsMenu() {
   const [open, setOpen] = useState(false);
@@ -34,8 +34,8 @@ export function ReportActionsMenu() {
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
-        aria-label="Gửi báo cáo / Xuất Excel"
-        title="Gửi báo cáo / Xuất Excel"
+        aria-label="Gửi báo cáo / Xuất Báo cáo"
+        title="Gửi báo cáo / Xuất Báo cáo"
         className={`w-[34px] h-[34px] rounded-xl border flex items-center justify-center active:scale-95 transition shadow-xs cursor-pointer ${
           open ? 'bg-red-50 border-red-200 text-[#D71920]' : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
         }`}
@@ -62,7 +62,7 @@ export function ReportActionsMenu() {
             <span className="w-7 h-7 rounded-lg bg-emerald-600 text-white flex items-center justify-center">
               <FileSpreadsheet className="w-3.5 h-3.5" />
             </span>
-            Xuất Excel
+            Xuất Báo cáo
           </button>
         </div>
       )}

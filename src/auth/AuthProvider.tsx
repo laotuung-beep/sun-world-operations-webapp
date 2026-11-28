@@ -104,7 +104,9 @@ export function useAuth(): AuthState {
 /** Người đang thao tác (ghi vào phiếu duyệt / chốt ngày). */
 export function useActor(): { uid: string; name: string } {
   const { user, profile } = useAuth();
-  return { uid: user?.uid ?? '', name: profile?.displayName || user?.displayName || user?.email || 'Không rõ' };
+  const uid = user?.uid ?? '';
+  const name = profile?.displayName || user?.displayName || user?.email || 'Không rõ';
+  return useMemo(() => ({ uid, name }), [uid, name]);
 }
 
 /** Thông báo lỗi đăng nhập bằng tiếng Việt. */
