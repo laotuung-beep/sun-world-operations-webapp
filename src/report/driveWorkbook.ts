@@ -491,6 +491,26 @@ function shiftWorksheetAfterSplice(
 }
 
 export const CLOSED_CHUTE_MARKER = 'SLOSE';
+export const PER_CHUTE_CLOSED_MARKER = 'CLOSE';
+
+const CHUTE_MATRIX_PASSENGER_COLS: Record<1 | 2 | 3, readonly [number, number]> = {
+  1: [5, 8],
+  2: [11, 14],
+  3: [17, 20],
+};
+
+const PASSENGER_COL_TO_CHUTE: Record<number, 1 | 2 | 3> = {
+  5: 1,
+  8: 1,
+  11: 2,
+  14: 2,
+  17: 3,
+  20: 3,
+};
+
+function isClosedMarker(v: unknown): boolean {
+  return v === CLOSED_CHUTE_MARKER || v === PER_CHUTE_CLOSED_MARKER;
+}
 
 const DEFAULT_THIN_BORDER: Partial<ExcelJS.Borders> = {
   left: { style: 'thin', color: { argb: 'FFD9D9D9' } },
@@ -541,11 +561,11 @@ function getBorderOrDefault(base: Partial<ExcelJS.Style>): Partial<ExcelJS.Borde
     : (JSON.parse(JSON.stringify(DEFAULT_THIN_BORDER)) as Partial<ExcelJS.Borders>);
 }
 
-function applyClosedSloseCell(cell: ExcelJS.Cell): void {
+function applyClosedSloseCell(cell: ExcelJS.Cell, marker: string = CLOSED_CHUTE_MARKER): void {
   detachSharedFormulaMaster(cell.worksheet, Number(cell.row), Number(cell.col));
   const base = cloneCellStyle(cell);
   const existingBorder = getBorderOrDefault(base);
-  cell.value = CLOSED_CHUTE_MARKER;
+  cell.value = marker;
   cell.style = {
     ...base,
     numFmt: 'General',
@@ -593,6 +613,59 @@ function applyOpenSummaryRevenueCellStyle(cell: ExcelJS.Cell): void {
     alignment: { horizontal: 'right', vertical: 'middle' },
     border: existingBorder,
   };
+}
+
+function applyOpenSummaryPerChuteRevenueCellStyle(cell: ExcelJS.Cell): void {
+  const base = cloneCellStyle(cell);
+  const existingBorder = getBorderOrDefault(base);
+  const nextStyle: Partial<ExcelJS.Style> = {
+    ...base,
+    numFmt: '#,##0',
+    font: { bold: false, italic: false, color: { argb: 'FF212529' }, size: 10, name: 'Quattrocento Sans' },
+    alignment: { horizontal: 'right', vertical: 'middle' },
+    border: existingBorder,
+  };
+  delete nextStyle.fill;
+  cell.style = nextStyle;
+}
+
+function isValidChuteSchedule(sch: { openTime?: string; closeTime?: string } | undefined): boolean {
+  if (!sch) return false;
+  const openTime = sch.openTime ? (normalizeHHMM(sch.openTime) ?? '') : '';
+  const closeTime = sch.closeTime ? (normalizeHHMM(sch.closeTime) ?? '') : '';
+  if (!openTime || !closeTime || openTime === '00:00' || closeTime === '00:00') return false;
+  const oDate = hhmmToExcelDate(openTime);
+  const cDate = hhmmToExcelDate(closeTime);
+  return Boolean(oDate && cDate && cDate.getTime() > oDate.getTime());
+}
+
+function excelTimeCellMinutes(raw: unknown): number | null {
+  let v = raw;
+  if (v && typeof v === 'object' && 'result' in v) {
+    v = (v as { result: unknown }).result;
+  }
+  if (v instanceof Date && !Number.isNaN(v.getTime())) {
+    const mins = v.getUTCHours() * 60 + v.getUTCMinutes() + Math.round(v.getUTCSeconds() / 60);
+    return mins > 0 ? mins : null;
+  }
+  if (typeof v === 'number' && Number.isFinite(v) && v > 0 && v < 1) {
+    const mins = Math.round(v * 1440);
+    return mins > 0 ? mins : null;
+  }
+  if (typeof v === 'string') {
+    const norm = normalizeHHMM(v.trim());
+    if (!norm || norm === '00:00') return null;
+    const [h, m] = norm.split(':').map(Number);
+    const mins = (h ?? 0) * 60 + (m ?? 0);
+    return mins > 0 ? mins : null;
+  }
+  return null;
+}
+
+function isExcelChuteOpenOnSchedRow(row: ExcelJS.Row, base: number): boolean {
+  const oMin = excelTimeCellMinutes(row.getCell(base + 2).value);
+  const cMin = excelTimeCellMinutes(row.getCell(base + 3).value);
+  return oMin !== null && cMin !== null && cMin > oMin;
 }
 
 function getCellFillArgb(cell: ExcelJS.Cell): string | undefined {
@@ -828,6 +901,42 @@ export function upsertDayIntoExcelWorkbook(
   const hasCounterRevenue = Number.isFinite(counterRevenue) && counterRevenue > 0;
   const nonOperating = isNonOperatingPayload(payload);
 
+  // Xác định trạng thái vận hành từng máng (1, 2, 3) cho ngày có hoạt động
+  const wsSched = wb.getWorksheet('Thời gian vận hành');
+  const payloadChuteOpen: Record<1 | 2 | 3, boolean> = {
+    1: isValidChuteSchedule((schedules as SchedulesWithLogs)?.[1]),
+    2: isValidChuteSchedule((schedules as SchedulesWithLogs)?.[2]),
+    3: isValidChuteSchedule((schedules as SchedulesWithLogs)?.[3]),
+  };
+  let existingSchedChuteOpen: Record<1 | 2 | 3, boolean> = { 1: false, 2: false, 3: false };
+  if (wsSched) {
+    for (let r = 5; r <= wsSched.rowCount; r++) {
+      const row = wsSched.getRow(r);
+      if (parseExcelDate(row.getCell(1).value) === date) {
+        existingSchedChuteOpen = {
+          1: isExcelChuteOpenOnSchedRow(row, 0),
+          2: isExcelChuteOpenOnSchedRow(row, 13),
+          3: isExcelChuteOpenOnSchedRow(row, 26),
+        };
+        break;
+      }
+    }
+  }
+  const payloadHasAnyChuteHours = payloadChuteOpen[1] || payloadChuteOpen[2] || payloadChuteOpen[3];
+  const existingHasAnyChuteHours =
+    existingSchedChuteOpen[1] || existingSchedChuteOpen[2] || existingSchedChuteOpen[3];
+  let chuteOpen: Record<1 | 2 | 3, boolean> = { 1: true, 2: true, 3: true };
+  let hasAtLeastOneChuteWithHours = false;
+  if (!nonOperating) {
+    if (payloadHasAnyChuteHours) {
+      chuteOpen = payloadChuteOpen;
+      hasAtLeastOneChuteWithHours = true;
+    } else if (preserveHistorical && existingHasAnyChuteHours) {
+      chuteOpen = existingSchedChuteOpen;
+      hasAtLeastOneChuteWithHours = true;
+    }
+  }
+
   // Kiểm tra dữ liệu lịch sử hiện hữu trên Báo Cáo Tổng Hợp trước khi ghi đè
   const wsSummary = wb.getWorksheet('Báo Cáo Tổng Hợp');
   let existingSummaryRev = 0;
@@ -918,6 +1027,16 @@ export function upsertDayIntoExcelWorkbook(
     }
 
     if (preserveHistorical && existingMatrixHasRides) {
+      if (hasAtLeastOneChuteWithHours) {
+        const sumRow = wsMatrix.getRow(matrixStartRow + 10);
+        for (const m of [1, 2, 3] as const) {
+          if (!chuteOpen[m]) {
+            for (const c of CHUTE_MATRIX_PASSENGER_COLS[m]) {
+              applyClosedSloseCell(sumRow.getCell(c), PER_CHUTE_CLOSED_MARKER);
+            }
+          }
+        }
+      }
       ensureMergeRange(wsMatrix, `A${matrixStartRow}:A${matrixStartRow + 10}`);
     } else if (nonOperating) {
       writeClosedMatrixBlock(wsMatrix, matrixStartRow, date);
@@ -969,6 +1088,11 @@ export function upsertDayIntoExcelWorkbook(
       setCellNumFmt(sumRow.getCell(1), 'dd/mm/yyyy');
       setCellValueSafely(wsMatrix, sumR, 2, 'Tổng');
       for (let c = 3; c <= 20; c++) {
+        const chuteForCol = PASSENGER_COL_TO_CHUTE[c];
+        if (chuteForCol && hasAtLeastOneChuteWithHours && !chuteOpen[chuteForCol]) {
+          applyClosedSloseCell(sumRow.getCell(c), PER_CHUTE_CLOSED_MARKER);
+          continue;
+        }
         const colLet = COL_LETTERS[c]!;
         let colSum = 0;
         let hasAny = false;
@@ -986,7 +1110,7 @@ export function upsertDayIntoExcelWorkbook(
           }
         }
         const cell = sumRow.getCell(c);
-        if ((MATRIX_PASSENGER_COLS as readonly number[]).includes(c) && (cell.value === CLOSED_CHUTE_MARKER || getCellFillArgb(cell) === 'FFFF0000')) {
+        if ((MATRIX_PASSENGER_COLS as readonly number[]).includes(c) && (isClosedMarker(cell.value) || getCellFillArgb(cell) === 'FFFF0000')) {
           applyOpenMatrixSumCellStyle(cell);
         }
         setCellValueSafely(wsMatrix, sumR, c, {
@@ -1093,6 +1217,11 @@ export function upsertDayIntoExcelWorkbook(
         p3 += (sr.line5?.passengers ?? 0) + (sr.line6?.passengers ?? 0);
       }
     }
+    if (hasAtLeastOneChuteWithHours) {
+      if (!chuteOpen[1]) p1 = 0;
+      if (!chuteOpen[2]) p2 = 0;
+      if (!chuteOpen[3]) p3 = 0;
+    }
     const pSum = p1 + p2 + p3 > 0 ? p1 + p2 + p3 : totalPassengers;
 
     if (nonOperating) {
@@ -1102,13 +1231,32 @@ export function upsertDayIntoExcelWorkbook(
       applyClosedSloseCell(sRow.getCell(11));
     } else {
       const kCell = sRow.getCell(11);
-      if (kCell.value === CLOSED_CHUTE_MARKER || getCellFillArgb(kCell) === 'FFFF0000') {
+      if (isClosedMarker(kCell.value) || getCellFillArgb(kCell) === 'FFFF0000') {
         applyOpenSummaryRevenueCellStyle(kCell);
       }
+      for (const m of [1, 2, 3] as const) {
+        if (!hasAtLeastOneChuteWithHours || chuteOpen[m]) {
+          const cCell = sRow.getCell(7 + m);
+          if (isClosedMarker(cCell.value) || getCellFillArgb(cCell) === 'FFFF0000') {
+            applyOpenSummaryPerChuteRevenueCellStyle(cCell);
+          }
+        }
+      }
       if (preserveHistorical && existingSummaryHasPerChute && Math.abs(existingSummaryRev - counterRevenue) < 1) {
+        if (hasAtLeastOneChuteWithHours) {
+          for (const m of [1, 2, 3] as const) {
+            if (!chuteOpen[m]) {
+              applyClosedSloseCell(sRow.getCell(7 + m), PER_CHUTE_CLOSED_MARKER);
+            }
+          }
+        }
+        const sumKept =
+          numCellVal(sRow.getCell(8).value) +
+          numCellVal(sRow.getCell(9).value) +
+          numCellVal(sRow.getCell(10).value);
         setCellValueSafely(wsSummary, summaryRowIdx, 11, {
           formula: `IF(COUNT(H${summaryRowIdx}:J${summaryRowIdx})>0, SUM(H${summaryRowIdx}:J${summaryRowIdx}), "")`,
-          result: existingSummaryRev,
+          result: sumKept > 0 ? sumKept : existingSummaryRev,
         });
       } else if (pSum > 0) {
         const rev1 = Math.round((counterRevenue * p1) / pSum);
@@ -1124,13 +1272,20 @@ export function upsertDayIntoExcelWorkbook(
         setCellValueSafely(wsSummary, summaryRowIdx, 10, 0);
         setCellValueSafely(wsSummary, summaryRowIdx, 11, counterRevenue);
       }
+
+      if (hasAtLeastOneChuteWithHours) {
+        for (const m of [1, 2, 3] as const) {
+          if (!chuteOpen[m]) {
+            applyClosedSloseCell(sRow.getCell(7 + m), PER_CHUTE_CLOSED_MARKER);
+          }
+        }
+      }
     }
 
     updateSummaryTotalsRow(wsSummary, totalRowIdx);
   }
 
   // 3. Sheet: Thời gian vận hành
-  const wsSched = wb.getWorksheet('Thời gian vận hành');
   if (wsSched) {
     let schedRowIdx = -1;
     let insertIdx = -1;
@@ -1173,6 +1328,12 @@ export function upsertDayIntoExcelWorkbook(
       }
     }
 
+    const mangOffsets = [
+      { mang: 1 as const, base: 0, line1: 'line1', line2: 'line2' },
+      { mang: 2 as const, base: 13, line1: 'line3', line2: 'line4' },
+      { mang: 3 as const, base: 26, line1: 'line5', line2: 'line6' },
+    ];
+
     // Nếu dòng lịch sử đã có dòng nối tiếp (multi-row pause) và payload Firestore không có pauseLogs hoặc schedule -> bảo toàn
     const hasContinuationRow =
       existedSchedRow &&
@@ -1187,18 +1348,20 @@ export function upsertDayIntoExcelWorkbook(
       ((hasContinuationRow && !hasAnyPauseLogs(schedules)) ||
         (!hasAnyScheduleHours(schedules) && isRowWithNonNullData(wsSched.getRow(schedRowIdx), 2, 40)))
     ) {
+      if (hasAtLeastOneChuteWithHours) {
+        const preservedRow = wsSched.getRow(schedRowIdx);
+        for (const mo of mangOffsets) {
+          if (!chuteOpen[mo.mang]) {
+            applyClosedSloseCell(preservedRow.getCell(mo.base + 14), PER_CHUTE_CLOSED_MARKER);
+          }
+        }
+      }
       return;
     }
 
     const scRow = wsSched.getRow(schedRowIdx);
     setCellValueSafely(wsSched, schedRowIdx, 1, dateObj);
     setCellNumFmt(scRow.getCell(1), 'dd/mm/yyyy');
-
-    const mangOffsets = [
-      { mang: 1 as const, base: 0, line1: 'line1', line2: 'line2' },
-      { mang: 2 as const, base: 13, line1: 'line3', line2: 'line4' },
-      { mang: 3 as const, base: 26, line1: 'line5', line2: 'line6' },
-    ];
 
     for (const mo of mangOffsets) {
       const b = mo.base;
@@ -1241,6 +1404,8 @@ export function upsertDayIntoExcelWorkbook(
       const runCell = scRow.getCell(b + 14);
       if (nonOperating) {
         applyClosedSloseCell(runCell);
+      } else if (hasAtLeastOneChuteWithHours && !chuteOpen[mo.mang]) {
+        applyClosedSloseCell(runCell, PER_CHUTE_CLOSED_MARKER);
       } else {
         const cOpen = COL_LETTERS[b + 2]!;
         const cClose = COL_LETTERS[b + 3]!;
@@ -1345,7 +1510,7 @@ function writeMatrixBlockSnapshot(
       dstRow.getCell(2).value = 'Tổng';
       for (let c = 3; c <= 20; c++) {
         const dstCell = dstRow.getCell(c);
-        if (dstCell.value === CLOSED_CHUTE_MARKER) continue;
+        if (isClosedMarker(dstCell.value)) continue;
         const colLet = COL_LETTERS[c]!;
         const existingRes =
           dstCell.value && typeof dstCell.value === 'object' && 'result' in dstCell.value
@@ -1366,7 +1531,7 @@ function writeMatrixBlockSnapshot(
 function isScheduleRowOperating(row: ExcelJS.Row): boolean {
   for (const col of [14, 27, 40]) {
     const v = row.getCell(col).value;
-    if (v === CLOSED_CHUTE_MARKER) continue;
+    if (isClosedMarker(v)) continue;
     if (v instanceof Date) return true;
     if (v && typeof v === 'object' && 'result' in v && (v as { result: unknown }).result instanceof Date) {
       return true;
@@ -1659,7 +1824,24 @@ export function reconcileClosedDaysWithoutCounterRevenue(
     revenueByDate.set(d, true);
   }
 
-  // 1. Thời gian vận hành: đánh dấu 'SLOSE' (FFFF0000) ở cols 14, 27, 40 cho mọi ngày không vận hành
+  // Thu thập trạng thái hoạt động từng máng từ sheet Thời gian vận hành cho các ngày vận hành có máng đóng riêng lẻ
+  const partialChuteOpenByDate = new Map<string, Record<1 | 2 | 3, boolean>>();
+  if (wsSched) {
+    for (let r = 5; r <= wsSched.rowCount; r++) {
+      const row = wsSched.getRow(r);
+      const d = parseExcelDate(row.getCell(1).value);
+      if (!d || !revenueByDate.get(d)) continue;
+      const m1 = isExcelChuteOpenOnSchedRow(row, 0);
+      const m2 = isExcelChuteOpenOnSchedRow(row, 13);
+      const m3 = isExcelChuteOpenOnSchedRow(row, 26);
+      if ((m1 || m2 || m3) && !(m1 && m2 && m3)) {
+        partialChuteOpenByDate.set(d, { 1: m1, 2: m2, 3: m3 });
+      }
+    }
+  }
+
+  // 1. Thời gian vận hành: đánh dấu 'SLOSE' (FFFF0000) ở cols 14, 27, 40 cho mọi ngày không vận hành,
+  // hoặc đánh dấu 'CLOSE' (FFFF0000) theo từng máng đóng riêng lẻ trong ngày vận hành
   if (wsSched) {
     for (let r = 5; r <= wsSched.rowCount; r++) {
       const row = wsSched.getRow(r);
@@ -1669,11 +1851,25 @@ export function reconcileClosedDaysWithoutCounterRevenue(
         applyClosedSloseCell(row.getCell(14));
         applyClosedSloseCell(row.getCell(27));
         applyClosedSloseCell(row.getCell(40));
+      } else {
+        const co = partialChuteOpenByDate.get(d);
+        if (co) {
+          for (const [m, col] of [
+            [1, 14],
+            [2, 27],
+            [3, 40],
+          ] as const) {
+            if (!co[m]) {
+              applyClosedSloseCell(row.getCell(col), PER_CHUTE_CLOSED_MARKER);
+            }
+          }
+        }
       }
     }
   }
 
-  // 2. Báo Cáo Tổng Hợp: giữ nguyên cột C (Khách lên cáp), xóa H..J, đánh dấu cột 11 (K) = 'SLOSE' (FFFF0000), cập nhật Tổng cộng
+  // 2. Báo Cáo Tổng Hợp: giữ nguyên cột C (Khách lên cáp), xóa H..J, đánh dấu cột 11 (K) = 'SLOSE' (FFFF0000) cho ngày nghỉ,
+  // hoặc đánh dấu 'CLOSE' (FFFF0000) vào cột doanh thu H/I/J của từng máng đóng riêng lẻ, rồi cập nhật Tổng cộng
   if (wsSummary) {
     let totalRowIdx = -1;
     for (let r = 3; r <= wsSummary.rowCount; r++) {
@@ -1690,6 +1886,26 @@ export function reconcileClosedDaysWithoutCounterRevenue(
         setCellValueSafely(wsSummary, r, 9, null);
         setCellValueSafely(wsSummary, r, 10, null);
         applyClosedSloseCell(row.getCell(11));
+      } else {
+        const co = partialChuteOpenByDate.get(d);
+        if (co) {
+          for (const m of [1, 2, 3] as const) {
+            if (!co[m]) {
+              applyClosedSloseCell(row.getCell(7 + m), PER_CHUTE_CLOSED_MARKER);
+            }
+          }
+          const kVal = row.getCell(11).value;
+          if (kVal && typeof kVal === 'object' && 'formula' in kVal) {
+            const sumOpen =
+              numCellVal(row.getCell(8).value) +
+              numCellVal(row.getCell(9).value) +
+              numCellVal(row.getCell(10).value);
+            setCellValueSafely(wsSummary, r, 11, {
+              formula: (kVal as ExcelJS.CellFormulaValue).formula,
+              result: sumOpen > 0 ? sumOpen : (kVal as ExcelJS.CellFormulaValue).result,
+            });
+          }
+        }
       }
     }
     if (totalRowIdx !== -1) {
@@ -1698,7 +1914,8 @@ export function reconcileClosedDaysWithoutCounterRevenue(
   }
 
   // 3. MA TRẬN GIỜ: bảo đảm có đủ block 11 dòng cho mọi ngày (cả ngày vận hành lẫn ngày không vận hành),
-  // merge A{start}:A{start+10}, giữ ô nhập liệu C,D,F,G,I,J,L,M,O,P,R,S = null và đánh dấu dòng Tổng các cột khách = 'SLOSE' (FFFF0000) với ngày nghỉ
+  // merge A{start}:A{start+10}, giữ ô nhập liệu C,D,F,G,I,J,L,M,O,P,R,S = null và đánh dấu dòng Tổng các cột khách = 'SLOSE' (FFFF0000) với ngày nghỉ,
+  // hoặc đánh dấu 'CLOSE' (FFFF0000) ở các cột khách dòng Tổng cho máng đóng riêng lẻ
   if (wsMatrix) {
     const existingMatrixDates = new Set<string>();
     for (let r = 4; r <= wsMatrix.rowCount; r += 11) {
@@ -1766,10 +1983,20 @@ export function reconcileClosedDaysWithoutCounterRevenue(
         const blk = sortedBlocks[idx]!;
         if (revenueByDate.get(blk.date)) {
           writeMatrixBlockSnapshot(wsMatrix, startRow, blk);
+          const sumRow = wsMatrix.getRow(startRow + 10);
           if (!existingMatrixDates.has(blk.date)) {
-            const sumRow = wsMatrix.getRow(startRow + 10);
             for (const c of MATRIX_PASSENGER_COLS) {
               applyOpenMatrixSumCellStyle(sumRow.getCell(c));
+            }
+          }
+          const co = partialChuteOpenByDate.get(blk.date);
+          if (co) {
+            for (const m of [1, 2, 3] as const) {
+              if (!co[m]) {
+                for (const c of CHUTE_MATRIX_PASSENGER_COLS[m]) {
+                  applyClosedSloseCell(sumRow.getCell(c), PER_CHUTE_CLOSED_MARKER);
+                }
+              }
             }
           }
         } else {
@@ -1793,6 +2020,17 @@ export function reconcileClosedDaysWithoutCounterRevenue(
         if (!revenueByDate.get(d)) {
           writeClosedMatrixBlock(wsMatrix, r, d);
         } else {
+          const co = partialChuteOpenByDate.get(d);
+          if (co) {
+            const sumRow = wsMatrix.getRow(r + 10);
+            for (const m of [1, 2, 3] as const) {
+              if (!co[m]) {
+                for (const c of CHUTE_MATRIX_PASSENGER_COLS[m]) {
+                  applyClosedSloseCell(sumRow.getCell(c), PER_CHUTE_CLOSED_MARKER);
+                }
+              }
+            }
+          }
           ensureMergeRange(wsMatrix, `A${r}:A${r + 10}`);
         }
       }

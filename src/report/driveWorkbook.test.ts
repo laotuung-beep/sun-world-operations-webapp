@@ -3,6 +3,7 @@ import ExcelJS from 'exceljs';
 import { emptyMatrix } from './compute';
 import {
   CLOSED_CHUTE_MARKER,
+  PER_CHUTE_CLOSED_MARKER,
   filterWorkbookByDateRange,
   isNonOperatingPayload,
   reconcileClosedDaysWithoutCounterRevenue,
@@ -378,7 +379,7 @@ describe('R1: SLOSE closed days in Thời gian vận hành (driveWorkbook)', () 
     expect(reclosedK.result).toBe(sumCol11(wsSummary, baseTotalRow - 1));
   });
 
-  it('writes cached result "" on open day when chute open/close is 00:00/00:00 and normalizes unpadded HH:mm', async () => {
+  it('marks individual closed chutes as CLOSE on open day when chute open/close is 00:00/00:00 or empty and normalizes unpadded HH:mm', async () => {
     const wb = new ExcelJS.Workbook();
     await wb.xlsx.readFile('public/Bao_Cao_van_hanh_Mang_Truot.xlsx');
 
@@ -404,9 +405,8 @@ describe('R1: SLOSE closed days in Thời gian vận hành (driveWorkbook)', () 
     const wsSched = wb.getWorksheet('Thời gian vận hành')!;
     const row = findRowByDate(wsSched, '2026-11-10');
 
-    expect(row.getCell(14).result).toBe('');
-    const m1 = row.getCell(14).value as { formula: string; result?: unknown };
-    expect(m1.result).toBeUndefined();
+    expect(row.getCell(14).value).toBe(PER_CHUTE_CLOSED_MARKER);
+    expect(getSolidFillArgb(row.getCell(14))).toBe('FFFF0000');
 
     const m2Open = row.getCell(15).value;
     expect(m2Open).toBeInstanceOf(Date);
@@ -414,10 +414,38 @@ describe('R1: SLOSE closed days in Thời gian vận hành (driveWorkbook)', () 
     expect(m2.result).toBeInstanceOf(Date);
     expect(m2.result.getUTCHours()).toBe(8);
     expect(m2.result.getUTCMinutes()).toBe(30);
+    expect(getSolidFillArgb(row.getCell(27))).toBe('FFFFFDF0');
 
-    expect(row.getCell(40).result).toBe('');
-    const m3 = row.getCell(40).value as { formula: string; result?: unknown };
-    expect(m3.result).toBeUndefined();
+    expect(row.getCell(40).value).toBe(PER_CHUTE_CLOSED_MARKER);
+    expect(getSolidFillArgb(row.getCell(40))).toBe('FFFF0000');
+
+    const wsSummary = wb.getWorksheet('Báo Cáo Tổng Hợp')!;
+    const sumRow = findRowByDate(wsSummary, '2026-11-10', 3);
+    expect(sumRow.getCell(8).value).toBe(PER_CHUTE_CLOSED_MARKER);
+    expect(getSolidFillArgb(sumRow.getCell(8))).toBe('FFFF0000');
+    expect(sumRow.getCell(9).value).toBe(0);
+    expect(sumRow.getCell(10).value).toBe(PER_CHUTE_CLOSED_MARKER);
+    expect(getSolidFillArgb(sumRow.getCell(10))).toBe('FFFF0000');
+    expect(sumRow.getCell(11).value).toBe(100000000);
+
+    const wsMatrix = wb.getWorksheet('MA TRẬN GIỜ')!;
+    let matrixStart = -1;
+    for (let r = 4; r <= wsMatrix.rowCount; r += 11) {
+      const v = wsMatrix.getRow(r).getCell(1).value;
+      if (v instanceof Date && v.toISOString().slice(0, 10) === '2026-11-10') {
+        matrixStart = r;
+        break;
+      }
+    }
+    expect(matrixStart).toBeGreaterThan(3);
+    const matrixTotalRow = wsMatrix.getRow(matrixStart + 10);
+    for (const c of [5, 8, 17, 20]) {
+      expect(matrixTotalRow.getCell(c).value).toBe(PER_CHUTE_CLOSED_MARKER);
+      expect(getSolidFillArgb(matrixTotalRow.getCell(c))).toBe('FFFF0000');
+    }
+    for (const c of [11, 14]) {
+      expect((matrixTotalRow.getCell(c).value as { formula?: string }).formula).toContain('SUM(');
+    }
   });
 
   it('inserts historical gap date (2026-11-08 after 2026-11-09 & 2026-11-10) with shifted formulas & chronological order across all 3 sheets', async () => {
@@ -611,7 +639,7 @@ describe('R1: SLOSE closed days in Thời gian vận hành (driveWorkbook)', () 
       if (!v1) continue;
       for (const col of [14, 27, 40]) {
         const cell = row.getCell(col);
-        if (cell.value !== CLOSED_CHUTE_MARKER) {
+        if (cell.value !== CLOSED_CHUTE_MARKER && cell.value !== PER_CHUTE_CLOSED_MARKER) {
           openChecked++;
           if (getSolidFillArgb(cell) === 'FFFF0000') {
             openWithRedFill++;
@@ -1072,6 +1100,65 @@ describe('R1: SLOSE closed days in Thời gian vận hành (driveWorkbook)', () 
           }
         });
       });
+    }
+  });
+
+  it('marks individual closed chutes as CLOSE (#FFFF0000) across all 3 sheets during reconcileClosedDaysWithoutCounterRevenue (e.g. Máng 2 on 2026-01-04 and 2026-10-29)', async () => {
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.readFile('public/Bao_Cao_van_hanh_Mang_Truot.xlsx');
+
+    reconcileClosedDaysWithoutCounterRevenue(wb, {
+      fromDate: '2026-01-01',
+      toDate: '2026-11-06',
+      fillMissingDates: true,
+    });
+
+    const buf = await wb.xlsx.writeBuffer();
+    const outWb = new ExcelJS.Workbook();
+    await outWb.xlsx.load(buf);
+
+    const wsSched = outWb.getWorksheet('Thời gian vận hành')!;
+    const wsSummary = outWb.getWorksheet('Báo Cáo Tổng Hợp')!;
+    const wsMatrix = outWb.getWorksheet('MA TRẬN GIỜ')!;
+
+    for (const dateStr of ['2026-01-04', '2026-10-29', '2026-10-30']) {
+      // 1. Thời gian vận hành: Máng 1 (col 14) & Máng 3 (col 40) open Date formulas; Máng 2 (col 27) = 'CLOSE' (#FFFF0000)
+      const schedRow = findRowByDate(wsSched, dateStr, 5);
+      expect(schedRow.getCell(14).result).toBeInstanceOf(Date);
+      expect(getSolidFillArgb(schedRow.getCell(14))).toBe('FFFFFDF0');
+      expect(schedRow.getCell(27).value).toBe(PER_CHUTE_CLOSED_MARKER);
+      expect(getSolidFillArgb(schedRow.getCell(27))).toBe('FFFF0000');
+      expect(schedRow.getCell(40).result).toBeInstanceOf(Date);
+      expect(getSolidFillArgb(schedRow.getCell(40))).toBe('FFFFFDF0');
+
+      // 2. Báo Cáo Tổng Hợp: Máng 2 (col 9) = 'CLOSE' (#FFFF0000); Máng 1 (col 8), Máng 3 (col 10) & Tổng (col 11) open
+      const sumRow = findRowByDate(wsSummary, dateStr, 3);
+      expect(typeof sumRow.getCell(8).value).toBe('number');
+      expect(sumRow.getCell(9).value).toBe(PER_CHUTE_CLOSED_MARKER);
+      expect(getSolidFillArgb(sumRow.getCell(9))).toBe('FFFF0000');
+      expect(typeof sumRow.getCell(10).value).toBe('number');
+      expect(sumRow.getCell(11).value).not.toBe(CLOSED_CHUTE_MARKER);
+      expect(sumRow.getCell(11).value).not.toBe(PER_CHUTE_CLOSED_MARKER);
+
+      // 3. MA TRẬN GIỜ: Tổng row has Máng 2 passenger cols (11, 14) = 'CLOSE' (#FFFF0000); Máng 1 (5, 8) & Máng 3 (17, 20) keep SUM formula
+      let matrixStart = -1;
+      for (let r = 4; r <= wsMatrix.rowCount; r += 11) {
+        const v = wsMatrix.getRow(r).getCell(1).value;
+        if (v instanceof Date && v.toISOString().slice(0, 10) === dateStr) {
+          matrixStart = r;
+          break;
+        }
+      }
+      expect(matrixStart).toBeGreaterThan(3);
+      const mTotalRow = wsMatrix.getRow(matrixStart + 10);
+      for (const c of [11, 14]) {
+        expect(mTotalRow.getCell(c).value).toBe(PER_CHUTE_CLOSED_MARKER);
+        expect(getSolidFillArgb(mTotalRow.getCell(c))).toBe('FFFF0000');
+      }
+      for (const c of [5, 8, 17, 20]) {
+        expect((mTotalRow.getCell(c).value as { formula?: string }).formula).toContain('SUM(');
+        expect(getSolidFillArgb(mTotalRow.getCell(c))).toBe('FFE2E8F0');
+      }
     }
   });
 });

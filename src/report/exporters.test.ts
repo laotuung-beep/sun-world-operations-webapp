@@ -129,7 +129,7 @@ describe('exportExcel integration (R1 & R2)', () => {
       if (!v1) continue;
       for (const col of [14, 27, 40]) {
         const cell = row.getCell(col);
-        const isClosed = cell.value === 'SLOSE';
+        const isClosed = cell.value === 'SLOSE' || cell.value === 'CLOSE';
         const fillArgb = (cell.fill as ExcelJS.FillPattern)?.fgColor?.argb;
         if (!isClosed && fillArgb === 'FFFF0000') {
           openWithRedFill++;
@@ -512,5 +512,13 @@ describe('exportExcel integration (R1 & R2)', () => {
       if (v instanceof Date) schedDates.push(v.toISOString().slice(0, 10));
     }
     expect(schedDates).toEqual(expectedDates);
+
+    // 2026-10-29 & 2026-10-30 have Máng 1 & 3 open, Máng 2 closed -> marked 'CLOSE' across all 3 sheets
+    expect(wsSched.getRow(9).getCell(27).value).toBe('CLOSE');
+    expect((wsSched.getRow(9).getCell(27).fill as ExcelJS.FillPattern)?.fgColor?.argb).toBe('FFFF0000');
+    expect(wsSummary.getRow(7).getCell(9).value).toBe('CLOSE');
+    expect((wsSummary.getRow(7).getCell(9).fill as ExcelJS.FillPattern)?.fgColor?.argb).toBe('FFFF0000');
+    expect(wsMatrix.getRow(48 + 10).getCell(11).value).toBe('CLOSE');
+    expect(wsMatrix.getRow(48 + 10).getCell(14).value).toBe('CLOSE');
   });
 });

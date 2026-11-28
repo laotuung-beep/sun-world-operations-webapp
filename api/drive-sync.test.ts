@@ -230,6 +230,15 @@ describe('/api/drive-sync (syncDriveWorkbook)', () => {
     const reopenedM08 = findMatrixBlockStart(reopenedWb.getWorksheet('MA TRẬN GIỜ')!, '2026-11-08');
     expect(reopenedWb.getWorksheet('MA TRẬN GIỜ')!.getRow(reopenedM08 + 10).getCell(5).value).not.toBe(CLOSED_CHUTE_MARKER);
     expect((reopenedWb.getWorksheet('MA TRẬN GIỜ')!.getRow(reopenedM08 + 10).getCell(5).fill as ExcelJS.FillPattern)?.fgColor?.argb).toBe('FFE2E8F0');
+
+    // Partial-chute historical day 2026-10-29 has Máng 2 marked 'CLOSE' across all 3 sheets
+    const sched29 = findSchedRow(reopenedWb.getWorksheet('Thời gian vận hành')!, '2026-10-29');
+    expect(sched29.getCell(27).value).toBe('CLOSE');
+    const sum29 = findSummaryRow(reopenedWb.getWorksheet('Báo Cáo Tổng Hợp')!, '2026-10-29');
+    expect(sum29.getCell(9).value).toBe('CLOSE');
+    const m29 = findMatrixBlockStart(reopenedWb.getWorksheet('MA TRẬN GIỜ')!, '2026-10-29');
+    expect(reopenedWb.getWorksheet('MA TRẬN GIỜ')!.getRow(m29 + 10).getCell(11).value).toBe('CLOSE');
+    expect(reopenedWb.getWorksheet('MA TRẬN GIỜ')!.getRow(m29 + 10).getCell(14).value).toBe('CLOSE');
   });
 
   it('rejects instead of returning synced: true on EROFS when Drive upload and gdrive CLI both fail, and skips default CLI on unpatched publicFile', async () => {
