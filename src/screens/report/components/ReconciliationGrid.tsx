@@ -4,9 +4,12 @@ import { toast } from 'sonner';
 import { useActor } from '../../../auth/AuthProvider';
 import { writeErrorMessage } from '../../../entries/api';
 import {
+  EDITABLE_META_KEYS,
+  EDITABLE_META_LABEL,
   FREE_GATE_FORMULA_START_DATE,
-  META_LABEL,
+  hasSplitRevenue,
   resolveFreeGate,
+  resolveTotalRevenue,
   type DayMeta,
 } from '../../../report/compute';
 import { saveMeta } from '../../../report/api';
@@ -70,6 +73,7 @@ export function ReconciliationGrid({
 
       {editMeta && !closed ? (
         <MetaForm
+          key={date}
           date={date}
           meta={meta}
           totalPassengers={displayTotalPassengers}
@@ -100,7 +104,48 @@ export function ReconciliationGrid({
   );
 }
 
-function MetaForm({
+const toCleanInt = (v: unknown): number =>
+  typeof v === 'number' && Number.isFinite(v) ? Math.max(0, Math.round(v)) : 0;
+
+export function parseMetaInputDigits(raw: string): number {
+  const digits = raw.replace(/\D/g, '');
+  return digits ? Math.min(Number(digits), 99_999_999_999) : 0;
+}
+
+export function resolveMetaForSave(meta: DayMeta, draft: DayMeta, autoFreeGate: number): DayMeta {
+  const mang2Revenue =
+    typeof draft.mang2Revenue === 'number' && Number.isFinite(draft.mang2Revenue)
+      ? Math.max(0, Math.round(draft.mang2Revenue))
+      : undefined;
+
+  const base: DayMeta = {
+    cableCarVisitors: toCleanInt(draft.cableCarVisitors),
+    paidGateVisitors: toCleanInt(draft.paidGateVisitors),
+    freeGateVisitors: toCleanInt(autoFreeGate),
+    nightComboVisitors: toCleanInt(draft.nightComboVisitors),
+    counterRevenue: 0,
+    ...(mang2Revenue !== undefined ? { mang2Revenue } : {}),
+  };
+
+  const splitEditedOrPresent = draft.mang1Revenue !== undefined || draft.mang3Revenue !== undefined;
+  if (splitEditedOrPresent) {
+    const mang1Revenue = toCleanInt(draft.mang1Revenue);
+    const mang3Revenue = toCleanInt(draft.mang3Revenue);
+    return {
+      ...base,
+      mang1Revenue,
+      mang3Revenue,
+      counterRevenue: mang1Revenue + (mang2Revenue ?? 0) + mang3Revenue,
+    };
+  }
+
+  return {
+    ...base,
+    counterRevenue: hasSplitRevenue(draft) ? resolveTotalRevenue(draft) : toCleanInt(meta.counterRevenue),
+  };
+}
+
+export function MetaForm({
   date,
   meta,
   totalPassengers,
@@ -122,11 +167,13 @@ function MetaForm({
     draft.freeGateVisitors,
     date
   );
+  const showLegacyHint = !hasSplitRevenue(meta) && meta.counterRevenue > 0;
 
   async function save() {
     setBusy(true);
     try {
-      await saveMeta(date, { ...draft, freeGateVisitors: autoFreeGate }, actor);
+      const payload = resolveMetaForSave(meta, draft, autoFreeGate);
+      await saveMeta(date, payload, actor);
       toast.success('Đã lưu thông số đối soát.');
       onDone();
     } catch (e) {
@@ -139,13 +186,18 @@ function MetaForm({
   return (
     <div data-no-capture className="bg-[#FAFAFA] border border-[#EAECEF] rounded-xl p-3 space-y-3">
       <p className="text-xs font-bold text-slate-700">Cập nhật số liệu đối soát &amp; doanh thu:</p>
+      {showLegacyHint && (
+        <p className="text-[11px] text-slate-500">
+          Tổng doanh thu cũ: <span className="font-semibold text-slate-700">{fmt.format(meta.counterRevenue)} đ</span> (giữ nguyên nếu không nhập Máng 1 / Máng 3).
+        </p>
+      )}
       <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-        {(Object.keys(META_LABEL) as (keyof DayMeta)[]).map((k) => {
+        {EDITABLE_META_KEYS.map((k) => {
           if (k === 'freeGateVisitors' && useFormulaFromFeb12) {
             return (
               <label key={k} className="block">
                 <span className="text-[11px] font-semibold text-slate-600 flex items-center justify-between">
-                  <span>{META_LABEL[k]}:</span>
+                  <span>{EDITABLE_META_LABEL[k]}:</span>
                   <span className="text-[9.5px] font-bold text-emerald-600 bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-200">
                     Tự động
                   </span>
@@ -163,17 +215,18 @@ function MetaForm({
               </label>
             );
           }
+          const val = draft[k];
           return (
             <label key={k} className="block">
-              <span className="text-[11px] font-semibold text-slate-600">{META_LABEL[k]}:</span>
+              <span className="text-[11px] font-semibold text-slate-600">{EDITABLE_META_LABEL[k]}:</span>
               <input
                 type="text"
                 inputMode="numeric"
-                value={draft[k] ? fmt.format(draft[k]) : ''}
+                value={val ? fmt.format(val) : ''}
                 placeholder="0"
                 onChange={(e) => {
-                  const digits = e.target.value.replace(/\D/g, '');
-                  setDraft((d) => ({ ...d, [k]: digits ? Math.min(Number(digits), 99_999_999_999) : 0 }));
+                  const nextVal = parseMetaInputDigits(e.target.value);
+                  setDraft((d) => ({ ...d, [k]: nextVal }));
                 }}
                 className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-bold tabular-nums outline-none focus:border-slate-900"
               />

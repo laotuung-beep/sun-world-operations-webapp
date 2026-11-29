@@ -1,7 +1,23 @@
 import { describe, expect, it } from 'vitest';
 import { minutesToHHMM, type Entry } from '../entries/model';
 import { MANGS } from '../config';
-import { EMPTY_META, FREE_GATE_FORMULA_START_DATE, buildMatrix, computeFreeGate, emptyMatrix, legacySheetsPayload, lineTotal, matrixTotal, reportMetrics, resolveFreeGate } from './compute';
+import {
+  EDITABLE_META_KEYS,
+  EDITABLE_META_LABEL,
+  EMPTY_META,
+  FREE_GATE_FORMULA_START_DATE,
+  META_LABEL,
+  buildMatrix,
+  computeFreeGate,
+  emptyMatrix,
+  hasSplitRevenue,
+  legacySheetsPayload,
+  lineTotal,
+  matrixTotal,
+  reportMetrics,
+  resolveFreeGate,
+  resolveTotalRevenue,
+} from './compute';
 
 function entry(p: Partial<Entry>): Entry {
   return {
@@ -176,5 +192,96 @@ describe('R2: reportMetrics Dừng vận hành & Giờ chạy Máng business rul
 
     expect(minutesToHHMM(r.mangs[0]!.runMinutes)).toBe('08:00');
     expect(minutesToHHMM(r.mangs[1]!.runMinutes)).toBe('08:30');
+  });
+});
+
+describe('F1: split revenue helpers & DayMeta compatibility', () => {
+  it('hasSplitRevenue returns true iff at least one split chute field is a finite number', () => {
+    expect(hasSplitRevenue(undefined)).toBe(false);
+    expect(hasSplitRevenue(null)).toBe(false);
+    expect(hasSplitRevenue({})).toBe(false);
+    expect(hasSplitRevenue(EMPTY_META)).toBe(false);
+    expect(hasSplitRevenue({ ...EMPTY_META, counterRevenue: 122_290_000 })).toBe(false);
+
+    expect(hasSplitRevenue({ mang1Revenue: 0 })).toBe(true);
+    expect(hasSplitRevenue({ mang2Revenue: 31_605_000 })).toBe(true);
+    expect(hasSplitRevenue({ mang3Revenue: 100_000_000 })).toBe(true);
+    expect(hasSplitRevenue({ mang1Revenue: NaN, mang2Revenue: Infinity, mang3Revenue: -Infinity })).toBe(false);
+    expect(hasSplitRevenue({ mang1Revenue: NaN, mang3Revenue: 50_000_000 })).toBe(true);
+  });
+
+  it('resolveTotalRevenue sums split revenues when present, and falls back to counterRevenue otherwise', () => {
+    expect(resolveTotalRevenue(undefined)).toBe(0);
+    expect(resolveTotalRevenue(null)).toBe(0);
+    expect(resolveTotalRevenue(EMPTY_META)).toBe(0);
+    expect(resolveTotalRevenue({ ...EMPTY_META, counterRevenue: 122_290_000 })).toBe(122_290_000);
+
+    // Split Máng 1 + Máng 3 overrides stale/zero counterRevenue
+    expect(
+      resolveTotalRevenue({
+        ...EMPTY_META,
+        counterRevenue: 0,
+        mang1Revenue: 231_540_000,
+        mang3Revenue: 236_310_000,
+      }),
+    ).toBe(467_850_000);
+
+    // Historical Máng 2 included in 3-chute sum (e.g. 2026-10-11 pattern)
+    expect(
+      resolveTotalRevenue({
+        ...EMPTY_META,
+        mang1Revenue: 100_000_000,
+        mang2Revenue: 31_605_000,
+        mang3Revenue: 120_000_000,
+      }),
+    ).toBe(251_605_000);
+
+    // Explicit split zeros take precedence over stale legacy counterRevenue
+    expect(
+      resolveTotalRevenue({
+        ...EMPTY_META,
+        counterRevenue: 50_000_000,
+        mang1Revenue: 0,
+        mang3Revenue: 0,
+      }),
+    ).toBe(0);
+
+    // Clamping negative and rounding decimal values
+    expect(resolveTotalRevenue({ counterRevenue: -5000 })).toBe(0);
+    expect(resolveTotalRevenue({ mang1Revenue: -100, mang3Revenue: 1000.6 })).toBe(1001);
+  });
+
+  it('decouples EDITABLE_META_KEYS/LABEL from 5-key META_LABEL for exporters backward compatibility', () => {
+    expect(EDITABLE_META_KEYS).toEqual([
+      'cableCarVisitors',
+      'paidGateVisitors',
+      'freeGateVisitors',
+      'nightComboVisitors',
+      'mang1Revenue',
+      'mang3Revenue',
+    ]);
+    expect(EDITABLE_META_LABEL.mang1Revenue).toBe('Doanh thu Máng 1');
+    expect(EDITABLE_META_LABEL.mang3Revenue).toBe('Doanh thu Máng 3');
+    expect(Object.keys(META_LABEL)).toEqual([
+      'cableCarVisitors',
+      'paidGateVisitors',
+      'freeGateVisitors',
+      'nightComboVisitors',
+      'counterRevenue',
+    ]);
+  });
+
+  it('legacySheetsPayload resolves counterRevenue from split fields while preserving split properties', () => {
+    const m = emptyMatrix();
+    const p = legacySheetsPayload(
+      '2026-11-10',
+      m,
+      { ...EMPTY_META, counterRevenue: 0, mang1Revenue: 100_000_000, mang3Revenue: 50_000_000 },
+      {},
+      false,
+    );
+    expect(p.report.counterRevenue).toBe(150_000_000);
+    expect(p.report.mang1Revenue).toBe(100_000_000);
+    expect(p.report.mang3Revenue).toBe(50_000_000);
   });
 });

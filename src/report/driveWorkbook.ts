@@ -1,6 +1,14 @@
 import type ExcelJS from 'exceljs';
 import { normalizeHHMM, runMinutes, sumPauseRecordsMinutes, type PauseRecord } from '../entries/model';
-import { EMPTY_META, emptyMatrix, type DayMeta, type Matrix, type Schedules } from './compute';
+import {
+  EMPTY_META,
+  emptyMatrix,
+  hasSplitRevenue,
+  resolveTotalRevenue,
+  type DayMeta,
+  type Matrix,
+  type Schedules,
+} from './compute';
 import { eachDateKeyInRange, isValidIsoDateKey } from './exportRange';
 
 /**
@@ -251,7 +259,6 @@ function truncateWorksheetFromRow(ws: ExcelJS.Worksheet, fromRow: number): void 
 
 function ensureMergeRange(ws: ExcelJS.Worksheet, range: string): void {
   const merges = ws.model.merges ?? [];
-  if (merges.includes(range)) return;
   const target = parseRangeBounds(range);
   if (!target) return;
   const tMinC = Math.min(colLetterToNumber(target.c1), colLetterToNumber(target.c2));
@@ -267,8 +274,17 @@ function ensureMergeRange(ws: ExcelJS.Worksheet, range: string): void {
     const minR = Math.min(b.r1, b.r2);
     const maxR = Math.max(b.r1, b.r2);
     if (minC <= tMaxC && maxC >= tMinC && minR <= tMaxR && maxR >= tMinR) {
-      ws.unMergeCells(m);
+      try {
+        ws.unMergeCells(m);
+      } catch {
+        // ignore if already unmerged
+      }
     }
+  }
+  try {
+    ws.unMergeCells(range);
+  } catch {
+    // ignore if not merged
   }
   ws.mergeCells(range);
 }
@@ -710,13 +726,12 @@ function isCoasterOperatingInSlot(
 
 /**
  * Xác định ngày không vận hành:
- * - Không có Doanh thu tại quầy (`counterRevenue <= 0` hoặc không hợp lệ), HOẶC
- * - Không có dữ liệu vận hành (`totalPassengers <= 0` và không có lượt xe / giờ mở đóng cửa máng).
+ * - Không có Doanh thu tại quầy (`resolveTotalRevenue(meta) <= 0`), HOẶC
+ * - Không có dữ liệu vận hành (`totalPassengers <= 0` và không có lượt xe / giờ mở đóng cửa máng hợp lệ).
  */
 export function isNonOperatingPayload(payload: DaySyncPayload): boolean {
-  const counterRevenue = Number(payload.meta?.counterRevenue);
-  const hasCounterRevenue = Number.isFinite(counterRevenue) && counterRevenue > 0;
-  if (!hasCounterRevenue) return true;
+  const totalRevenue = resolveTotalRevenue(payload.meta);
+  if (totalRevenue <= 0) return true;
 
   const totalPassengers = Number(payload.totalPassengers) || 0;
   if (totalPassengers > 0) return false;
@@ -734,7 +749,7 @@ export function isNonOperatingPayload(payload: DaySyncPayload): boolean {
 
   for (const mangId of [1, 2, 3] as const) {
     const sch = (payload.schedules as SchedulesWithLogs)?.[mangId];
-    if (sch && normalizeHHMM(sch.openTime) && normalizeHHMM(sch.closeTime)) {
+    if (isValidChuteSchedule(sch)) {
       return false;
     }
   }
@@ -897,8 +912,8 @@ export function upsertDayIntoExcelWorkbook(
   const { date, matrix, totalPassengers, meta, schedules } = payload;
   const preserveHistorical = options?.preserveHistorical === true;
   const dateObj = new Date(`${date}T00:00:00.000Z`);
-  const counterRevenue = Number(meta?.counterRevenue);
-  const hasCounterRevenue = Number.isFinite(counterRevenue) && counterRevenue > 0;
+  const totalRevenue = resolveTotalRevenue(meta);
+  const hasCounterRevenue = totalRevenue > 0;
   const nonOperating = isNonOperatingPayload(payload);
 
   // Xác định trạng thái vận hành từng máng (1, 2, 3) cho ngày có hoạt động
@@ -945,6 +960,9 @@ export function upsertDayIntoExcelWorkbook(
   let existingSummaryC = 0;
   let existingSummaryE = 0;
   let existingSummaryG = 0;
+  let existingSummaryH = 0;
+  let existingSummaryI = 0;
+  let existingSummaryJ = 0;
 
   if (wsSummary) {
     for (let r = 3; r <= wsSummary.rowCount; r++) {
@@ -956,12 +974,12 @@ export function upsertDayIntoExcelWorkbook(
         existingSummaryC = numCellVal(sr.getCell(3).value);
         existingSummaryE = numCellVal(sr.getCell(5).value);
         existingSummaryG = numCellVal(sr.getCell(7).value);
-        const h = numCellVal(sr.getCell(8).value);
-        const i = numCellVal(sr.getCell(9).value);
-        const j = numCellVal(sr.getCell(10).value);
+        existingSummaryH = numCellVal(sr.getCell(8).value);
+        existingSummaryI = numCellVal(sr.getCell(9).value);
+        existingSummaryJ = numCellVal(sr.getCell(10).value);
         const k = numCellVal(sr.getCell(11).value);
-        existingSummaryHasPerChute = h > 0 || i > 0 || j > 0;
-        existingSummaryRev = k > 0 ? k : h + i + j;
+        existingSummaryHasPerChute = existingSummaryH > 0 || existingSummaryI > 0 || existingSummaryJ > 0;
+        existingSummaryRev = k > 0 ? k : existingSummaryH + existingSummaryI + existingSummaryJ;
         break;
       }
     }
@@ -1206,78 +1224,123 @@ export function upsertDayIntoExcelWorkbook(
     setCellValueSafely(wsSummary, summaryRowIdx, 7, effectiveG);
 
     // Doanh thu máng 1 (Cột 8), máng 2 (Cột 9), máng 3 (Cột 10) & Tổng doanh thu (Cột 11)
-    let p1 = 0;
-    let p2 = 0;
-    let p3 = 0;
-    for (const slot of SLOTS_EXCEL) {
-      const sr = matrix[slot.id];
-      if (sr) {
-        p1 += (sr.line1?.passengers ?? 0) + (sr.line2?.passengers ?? 0);
-        p2 += (sr.line3?.passengers ?? 0) + (sr.line4?.passengers ?? 0);
-        p3 += (sr.line5?.passengers ?? 0) + (sr.line6?.passengers ?? 0);
-      }
-    }
-    if (hasAtLeastOneChuteWithHours) {
-      if (!chuteOpen[1]) p1 = 0;
-      if (!chuteOpen[2]) p2 = 0;
-      if (!chuteOpen[3]) p3 = 0;
-    }
-    const pSum = p1 + p2 + p3 > 0 ? p1 + p2 + p3 : totalPassengers;
-
     if (nonOperating) {
-      setCellValueSafely(wsSummary, summaryRowIdx, 8, null);
-      setCellValueSafely(wsSummary, summaryRowIdx, 9, null);
-      setCellValueSafely(wsSummary, summaryRowIdx, 10, null);
+      for (const c of [8, 9, 10]) {
+        const cCell = sRow.getCell(c);
+        if (isClosedMarker(cCell.value) || getCellFillArgb(cCell) === 'FFFF0000') {
+          applyOpenSummaryPerChuteRevenueCellStyle(cCell);
+        }
+        setCellValueSafely(wsSummary, summaryRowIdx, c, null);
+      }
       applyClosedSloseCell(sRow.getCell(11));
     } else {
       const kCell = sRow.getCell(11);
-      if (isClosedMarker(kCell.value) || getCellFillArgb(kCell) === 'FFFF0000') {
-        applyOpenSummaryRevenueCellStyle(kCell);
-      }
-      for (const m of [1, 2, 3] as const) {
-        if (!hasAtLeastOneChuteWithHours || chuteOpen[m]) {
-          const cCell = sRow.getCell(7 + m);
-          if (isClosedMarker(cCell.value) || getCellFillArgb(cCell) === 'FFFF0000') {
-            applyOpenSummaryPerChuteRevenueCellStyle(cCell);
-          }
+      applyOpenSummaryRevenueCellStyle(kCell);
+
+      const clearClosedFillIfNeeded = (cell: ExcelJS.Cell) => {
+        if (isClosedMarker(cell.value) || getCellFillArgb(cell) === 'FFFF0000') {
+          applyOpenSummaryPerChuteRevenueCellStyle(cell);
         }
-      }
-      if (preserveHistorical && existingSummaryHasPerChute && Math.abs(existingSummaryRev - counterRevenue) < 1) {
-        if (hasAtLeastOneChuteWithHours) {
-          for (const m of [1, 2, 3] as const) {
-            if (!chuteOpen[m]) {
-              applyClosedSloseCell(sRow.getCell(7 + m), PER_CHUTE_CLOSED_MARKER);
-            }
-          }
+      };
+
+      const writeColICell = () => {
+        const cell9 = sRow.getCell(9);
+        const m2Raw = meta?.mang2Revenue;
+        if (typeof m2Raw === 'number' && Number.isFinite(m2Raw) && m2Raw > 0) {
+          clearClosedFillIfNeeded(cell9);
+          setCellValueSafely(wsSummary, summaryRowIdx, 9, Math.round(m2Raw));
+          setCellNumFmt(cell9, '#,##0');
+        } else if (preserveHistorical && existingSummaryI > 0) {
+          clearClosedFillIfNeeded(cell9);
+          setCellValueSafely(wsSummary, summaryRowIdx, 9, existingSummaryI);
+          setCellNumFmt(cell9, '#,##0');
+        } else if (hasAtLeastOneChuteWithHours && !chuteOpen[2]) {
+          applyClosedSloseCell(cell9, PER_CHUTE_CLOSED_MARKER);
+        } else {
+          applyOpenSummaryPerChuteRevenueCellStyle(cell9);
+          setCellValueSafely(wsSummary, summaryRowIdx, 9, 0);
         }
-        const sumKept =
-          numCellVal(sRow.getCell(8).value) +
-          numCellVal(sRow.getCell(9).value) +
-          numCellVal(sRow.getCell(10).value);
+      };
+
+      if (hasSplitRevenue(meta)) {
+        const sanitizeSplit = (v: unknown): number | undefined =>
+          typeof v === 'number' && Number.isFinite(v) ? Math.max(0, Math.round(v)) : undefined;
+
+        const writeSplitChuteCell = (
+          colIdx: 8 | 10,
+          chuteOpenFlag: boolean,
+          explicitVal: number | undefined,
+          existingVal: number,
+        ) => {
+          const cell = sRow.getCell(colIdx);
+          if (explicitVal === undefined && preserveHistorical && existingVal > 0) {
+            clearClosedFillIfNeeded(cell);
+            setCellValueSafely(wsSummary, summaryRowIdx, colIdx, existingVal);
+            setCellNumFmt(cell, '#,##0');
+          } else if (
+            !chuteOpenFlag &&
+            hasAtLeastOneChuteWithHours &&
+            (explicitVal ?? 0) <= 0 &&
+            !(preserveHistorical && existingVal > 0)
+          ) {
+            applyClosedSloseCell(cell, PER_CHUTE_CLOSED_MARKER);
+          } else {
+            applyOpenSummaryPerChuteRevenueCellStyle(cell);
+            setCellValueSafely(wsSummary, summaryRowIdx, colIdx, explicitVal ?? 0);
+          }
+        };
+
+        writeSplitChuteCell(8, chuteOpen[1], sanitizeSplit(meta?.mang1Revenue), existingSummaryH);
+        writeColICell();
+        writeSplitChuteCell(10, chuteOpen[3], sanitizeSplit(meta?.mang3Revenue), existingSummaryJ);
+
+        const hNum = numCellVal(sRow.getCell(8).value);
+        const iNum = numCellVal(sRow.getCell(9).value);
+        const jNum = numCellVal(sRow.getCell(10).value);
         setCellValueSafely(wsSummary, summaryRowIdx, 11, {
           formula: `IF(COUNT(H${summaryRowIdx}:J${summaryRowIdx})>0, SUM(H${summaryRowIdx}:J${summaryRowIdx}), "")`,
-          result: sumKept > 0 ? sumKept : existingSummaryRev,
+          result: hNum + iNum + jNum,
         });
-      } else if (pSum > 0) {
-        const rev1 = Math.round((counterRevenue * p1) / pSum);
-        const rev2 = Math.round((counterRevenue * p2) / pSum);
-        const rev3 = Math.max(0, counterRevenue - rev1 - rev2);
-        setCellValueSafely(wsSummary, summaryRowIdx, 8, p1 > 0 ? rev1 : 0);
-        setCellValueSafely(wsSummary, summaryRowIdx, 9, p2 > 0 ? rev2 : 0);
-        setCellValueSafely(wsSummary, summaryRowIdx, 10, p3 > 0 ? rev3 : 0);
-        setCellValueSafely(wsSummary, summaryRowIdx, 11, counterRevenue);
       } else {
-        setCellValueSafely(wsSummary, summaryRowIdx, 8, 0);
-        setCellValueSafely(wsSummary, summaryRowIdx, 9, 0);
-        setCellValueSafely(wsSummary, summaryRowIdx, 10, 0);
-        setCellValueSafely(wsSummary, summaryRowIdx, 11, counterRevenue);
-      }
-
-      if (hasAtLeastOneChuteWithHours) {
-        for (const m of [1, 2, 3] as const) {
-          if (!chuteOpen[m]) {
-            applyClosedSloseCell(sRow.getCell(7 + m), PER_CHUTE_CLOSED_MARKER);
+        writeColICell();
+        if (preserveHistorical && existingSummaryHasPerChute && Math.abs(existingSummaryRev - totalRevenue) < 1) {
+          for (const [m, colIdx, existingM] of [
+            [1, 8, existingSummaryH],
+            [3, 10, existingSummaryJ],
+          ] as const) {
+            const cell = sRow.getCell(colIdx);
+            if (!chuteOpen[m] && hasAtLeastOneChuteWithHours && existingM <= 0) {
+              applyClosedSloseCell(cell, PER_CHUTE_CLOSED_MARKER);
+            } else {
+              const wasClosed = isClosedMarker(cell.value);
+              clearClosedFillIfNeeded(cell);
+              if (wasClosed) {
+                setCellValueSafely(wsSummary, summaryRowIdx, colIdx, null);
+              }
+            }
           }
+          const hNum = numCellVal(sRow.getCell(8).value);
+          const iNum = numCellVal(sRow.getCell(9).value);
+          const jNum = numCellVal(sRow.getCell(10).value);
+          const sumKept = hNum + iNum + jNum;
+          setCellValueSafely(wsSummary, summaryRowIdx, 11, {
+            formula: `IF(COUNT(H${summaryRowIdx}:J${summaryRowIdx})>0, SUM(H${summaryRowIdx}:J${summaryRowIdx}), "")`,
+            result: sumKept > 0 ? sumKept : existingSummaryRev,
+          });
+        } else {
+          for (const [m, colIdx] of [
+            [1, 8],
+            [3, 10],
+          ] as const) {
+            const cell = sRow.getCell(colIdx);
+            if (!chuteOpen[m] && hasAtLeastOneChuteWithHours) {
+              applyClosedSloseCell(cell, PER_CHUTE_CLOSED_MARKER);
+            } else {
+              clearClosedFillIfNeeded(cell);
+              setCellValueSafely(wsSummary, summaryRowIdx, colIdx, null);
+            }
+          }
+          setCellValueSafely(wsSummary, summaryRowIdx, 11, totalRevenue);
         }
       }
     }
@@ -1882,28 +1945,55 @@ export function reconcileClosedDaysWithoutCounterRevenue(
       const d = parseExcelDate(v1);
       if (!d) continue;
       if (!revenueByDate.get(d)) {
-        setCellValueSafely(wsSummary, r, 8, null);
-        setCellValueSafely(wsSummary, r, 9, null);
-        setCellValueSafely(wsSummary, r, 10, null);
+        for (const c of [8, 9, 10]) {
+          const cCell = row.getCell(c);
+          if (isClosedMarker(cCell.value) || getCellFillArgb(cCell) === 'FFFF0000') {
+            applyOpenSummaryPerChuteRevenueCellStyle(cCell);
+          }
+          setCellValueSafely(wsSummary, r, c, null);
+        }
         applyClosedSloseCell(row.getCell(11));
       } else {
         const co = partialChuteOpenByDate.get(d);
         if (co) {
           for (const m of [1, 2, 3] as const) {
             if (!co[m]) {
-              applyClosedSloseCell(row.getCell(7 + m), PER_CHUTE_CLOSED_MARKER);
+              const cell = row.getCell(7 + m);
+              if (numCellVal(cell.value) <= 0) {
+                applyClosedSloseCell(cell, PER_CHUTE_CLOSED_MARKER);
+              }
             }
           }
-          const kVal = row.getCell(11).value;
-          if (kVal && typeof kVal === 'object' && 'formula' in kVal) {
+        }
+        if (!co || co[2]) {
+          const cell9 = row.getCell(9);
+          const v9 = cell9.value;
+          if (
+            numCellVal(v9) <= 0 &&
+            (v9 === null || v9 === undefined || v9 === '' || isClosedMarker(v9))
+          ) {
+            applyOpenSummaryPerChuteRevenueCellStyle(cell9);
+            setCellValueSafely(wsSummary, r, 9, 0);
+          }
+        }
+        const kCell = row.getCell(11);
+        const kFormula = typeof kCell.formula === 'string' ? kCell.formula : '';
+        if (kFormula.length > 0) {
+          const hasNumericPerChute = [8, 9, 10].some((c) => {
+            const v = row.getCell(c).value;
+            return typeof v === 'number' && Number.isFinite(v);
+          });
+          if (hasNumericPerChute) {
             const sumOpen =
               numCellVal(row.getCell(8).value) +
               numCellVal(row.getCell(9).value) +
               numCellVal(row.getCell(10).value);
-            setCellValueSafely(wsSummary, r, 11, {
-              formula: (kVal as ExcelJS.CellFormulaValue).formula,
-              result: sumOpen > 0 ? sumOpen : (kVal as ExcelJS.CellFormulaValue).result,
-            });
+            if (kCell.result !== sumOpen) {
+              setCellValueSafely(wsSummary, r, 11, {
+                formula: kFormula,
+                result: sumOpen,
+              });
+            }
           }
         }
       }

@@ -513,16 +513,15 @@ describe('R1: SLOSE closed days in Thời gian vận hành (driveWorkbook)', () 
     const start08 = findBlockStart('2026-11-08');
     const start09 = findBlockStart('2026-11-09');
     const start10 = findBlockStart('2026-11-10');
-    expect(start08).toBe(3117);
-    expect(start09).toBe(3128);
-    expect(start10).toBe(3139);
+    expect(start09).toBe(start08 + 11);
+    expect(start10).toBe(start09 + 11);
 
-    expect(wsMatrix.getRow(start09).getCell(5).formula).toBe('IF(COUNT(C3128:D3128)>0, C3128+D3128*2, "")');
-    expect(wsMatrix.getRow(start09 + 10).getCell(3).formula).toBe('IF(COUNT(C3128:C3137)>0, SUM(C3128:C3137), "")');
-    expect(wsMatrix.getRow(start10).getCell(5).formula).toBe('IF(COUNT(C3139:D3139)>0, C3139+D3139*2, "")');
-    expect(wsMatrix.getRow(start10 + 10).getCell(3).formula).toBe('IF(COUNT(C3139:C3148)>0, SUM(C3139:C3148), "")');
+    expect(wsMatrix.getRow(start09).getCell(5).formula).toBe(`IF(COUNT(C${start09}:D${start09})>0, C${start09}+D${start09}*2, "")`);
+    expect(wsMatrix.getRow(start09 + 10).getCell(3).formula).toBe(`IF(COUNT(C${start09}:C${start09 + 9})>0, SUM(C${start09}:C${start09 + 9}), "")`);
+    expect(wsMatrix.getRow(start10).getCell(5).formula).toBe(`IF(COUNT(C${start10}:D${start10})>0, C${start10}+D${start10}*2, "")`);
+    expect(wsMatrix.getRow(start10 + 10).getCell(3).formula).toBe(`IF(COUNT(C${start10}:C${start10 + 9})>0, SUM(C${start10}:C${start10 + 9}), "")`);
 
-    // 2. Báo Cáo Tổng Hợp: 2026-11-08 at 314, 2026-11-09 at 315, 2026-11-10 at 316, Tổng cộng at 317
+    // 2. Báo Cáo Tổng Hợp: 2026-11-08 at 314, 2026-11-09 at 315, 2026-11-10 at 316, single Tổng cộng at bottom
     const wsSummary = outWb.getWorksheet('Báo Cáo Tổng Hợp')!;
     expect((wsSummary.getRow(314).getCell(1).value as Date).toISOString().slice(0, 10)).toBe('2026-11-08');
     expect((wsSummary.getRow(315).getCell(1).value as Date).toISOString().slice(0, 10)).toBe('2026-11-09');
@@ -537,11 +536,12 @@ describe('R1: SLOSE closed days in Thời gian vận hành (driveWorkbook)', () 
     for (let r = 1; r <= wsSummary.rowCount; r++) {
       if (String(wsSummary.getRow(r).getCell(1).value ?? '').trim() === 'Tổng cộng') totalRows.push(r);
     }
-    expect(totalRows).toEqual([317]);
-    const totB = wsSummary.getRow(317).getCell(2).value as { formula: string; result: number };
-    expect(totB.formula).toBe('SUM(B3:B316)');
-    const totK = wsSummary.getRow(317).getCell(11).value as { formula: string; result: number };
-    expect(totK.formula).toBe('SUM(K3:K316)');
+    expect(totalRows).toHaveLength(1);
+    const totalRowIdx = totalRows[0]!;
+    const totB = wsSummary.getRow(totalRowIdx).getCell(2).value as { formula: string; result: number };
+    expect(totB.formula).toBe(`SUM(B3:B${totalRowIdx - 1})`);
+    const totK = wsSummary.getRow(totalRowIdx).getCell(11).value as { formula: string; result: number };
+    expect(totK.formula).toBe(`SUM(K3:K${totalRowIdx - 1})`);
 
     // 3. Thời gian vận hành: chronological order 2026-11-07 (326), 2026-11-08 (327), 2026-11-09 (328), 2026-11-10 (329)
     const wsSched = outWb.getWorksheet('Thời gian vận hành')!;
@@ -577,12 +577,12 @@ describe('R1: SLOSE closed days in Thời gian vận hành (driveWorkbook)', () 
     await outWb.xlsx.load(buf);
 
     const wsMatrix = outWb.getWorksheet('MA TRẬN GIỜ')!;
-    // 2026-01-02 inserted at row 15..25; former 2026-01-04 block shifted from 15..25 to 26..36
+    // 2026-01-02 updated at row 15..25; 2026-01-03 block at 26..36; 2026-01-04 block at 37..47
     expect((wsMatrix.getRow(15).getCell(1).value as Date).toISOString().slice(0, 10)).toBe('2026-01-02');
     expect(wsMatrix.getRow(26).getCell(5).formula).toBe('IF(COUNT(C26:D26)>0, C26+D26*2, "")');
     expect(wsMatrix.getRow(27).getCell(5).formula).toBe('IF(COUNT(C27:D27)>0, C27+D27*2, "")');
     expect(wsMatrix.getRow(36).getCell(3).formula).toBe('IF(COUNT(C26:C35)>0, SUM(C26:C35), "")');
-    expect(wsMatrix.getRow(36).getCell(11).formula).toBe('IF(COUNT(K26:K35)>0, SUM(K26:K35), "")');
+    expect(wsMatrix.getRow(47).getCell(5).formula).toBe('IF(COUNT(E37:E46)>0, SUM(E37:E46), "")');
 
     // 2026-01-02 already exists at row 6 in Thời gian vận hành, so test inserting 2025-12-31 before row 5 (edge case insertIdx === 5)
     upsertDayIntoExcelWorkbook(
@@ -856,6 +856,14 @@ describe('R1: SLOSE closed days in Thời gian vận hành (driveWorkbook)', () 
     expect(isNonOperatingPayload(makePayload({ totalPassengers: 0, schedules: {}, meta: { cableCarVisitors: 0, paidGateVisitors: 0, freeGateVisitors: 0, nightComboVisitors: 0, counterRevenue: 50000000 } }))).toBe(true);
     expect(isNonOperatingPayload(makePayload({ totalPassengers: 10, schedules: {}, meta: { cableCarVisitors: 0, paidGateVisitors: 0, freeGateVisitors: 0, nightComboVisitors: 0, counterRevenue: 50000000 } }))).toBe(false);
     expect(isNonOperatingPayload(makePayload({ totalPassengers: 0, meta: { cableCarVisitors: 0, paidGateVisitors: 0, freeGateVisitors: 0, nightComboVisitors: 0, counterRevenue: 50000000 } }))).toBe(false);
+    // Split revenue with counterRevenue=0 is operating; explicit 0 split overrides stale counterRevenue; 00:00/00:00 schedule is not open
+    expect(isNonOperatingPayload(makePayload({ meta: { cableCarVisitors: 0, paidGateVisitors: 0, freeGateVisitors: 0, nightComboVisitors: 0, counterRevenue: 0, mang1Revenue: 50000000 } }))).toBe(false);
+    expect(isNonOperatingPayload(makePayload({ meta: { cableCarVisitors: 0, paidGateVisitors: 0, freeGateVisitors: 0, nightComboVisitors: 0, counterRevenue: 50000000, mang1Revenue: 0, mang3Revenue: 0 } }))).toBe(true);
+    expect(isNonOperatingPayload(makePayload({
+      totalPassengers: 0,
+      schedules: { 1: { openTime: '00:00', closeTime: '00:00', pausedMinutes: 0, pauseLogs: [] } },
+      meta: { cableCarVisitors: 0, paidGateVisitors: 0, freeGateVisitors: 0, nightComboVisitors: 0, counterRevenue: 0, mang1Revenue: 50000000 },
+    }))).toBe(true);
   });
 
   it('preserves Date formula result values (no ISO string / Invalid Date) in Thời gian vận hành after filterWorkbookByDateRange round-trip', async () => {
@@ -1160,5 +1168,337 @@ describe('R1: SLOSE closed days in Thời gian vận hành (driveWorkbook)', () 
         expect(getSolidFillArgb(mTotalRow.getCell(c))).toBe('FFE2E8F0');
       }
     }
+  });
+
+  it('F5: writes explicit mang1Revenue/mang3Revenue to H/J, Col K SUM formula, and 0 for open Máng 2 across round-trip', async () => {
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.readFile('public/Bao_Cao_van_hanh_Mang_Truot.xlsx');
+
+    upsertDayIntoExcelWorkbook(
+      wb,
+      makePayload({
+        date: '2026-11-10',
+        totalPassengers: 300,
+        meta: {
+          cableCarVisitors: 900,
+          paidGateVisitors: 250,
+          freeGateVisitors: 50,
+          nightComboVisitors: 0,
+          counterRevenue: 0,
+          mang1Revenue: 60000000,
+          mang3Revenue: 40000000,
+        },
+        closed: true,
+      }),
+    );
+
+    const buf = await wb.xlsx.writeBuffer();
+    const outWb = new ExcelJS.Workbook();
+    await outWb.xlsx.load(buf);
+
+    const wsSummary = outWb.getWorksheet('Báo Cáo Tổng Hợp')!;
+    const sumRow = findRowByDate(wsSummary, '2026-11-10', 3);
+    const r = sumRow.number;
+    expect(sumRow.getCell(8).value).toBe(60000000);
+    expect(sumRow.getCell(9).value).toBe(0);
+    expect(getSolidFillArgb(sumRow.getCell(9))).not.toBe('FFFF0000');
+    expect(sumRow.getCell(10).value).toBe(40000000);
+
+    const kVal = sumRow.getCell(11).value as { formula?: string; result?: number };
+    expect(kVal.formula).toBe(`IF(COUNT(H${r}:J${r})>0, SUM(H${r}:J${r}), "")`);
+    expect(kVal.result).toBe(100000000);
+
+    let totalRowIdx = -1;
+    for (let rr = 3; rr <= wsSummary.rowCount; rr++) {
+      if (String(wsSummary.getRow(rr).getCell(1).value ?? '').trim() === 'Tổng cộng') {
+        totalRowIdx = rr;
+        break;
+      }
+    }
+    expect(totalRowIdx).toBeGreaterThan(r);
+    const totRow = wsSummary.getRow(totalRowIdx);
+    expect(String(totRow.getCell(1).value)).toBe('Tổng cộng');
+    const totK = totRow.getCell(11).value as { formula?: string; result?: number };
+    expect(totK.formula).toBe(`SUM(K3:K${totalRowIdx - 1})`);
+    expect(totK.result).toBeGreaterThanOrEqual(100000000);
+  });
+
+  it('F5: equal-total re-split with explicit mang1Revenue/mang3Revenue updates H/J even when preserveHistorical is true', async () => {
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.readFile('public/Bao_Cao_van_hanh_Mang_Truot.xlsx');
+
+    // 2026-01-01 starts with H=231,540,000, I=null (M2 ran 11:20..17:00), J=236,310,000, K=467,850,000
+    upsertDayIntoExcelWorkbook(
+      wb,
+      makePayload({
+        date: '2026-01-01',
+        totalPassengers: 6012,
+        meta: {
+          cableCarVisitors: 13895,
+          paidGateVisitors: 0,
+          freeGateVisitors: 0,
+          nightComboVisitors: 0,
+          counterRevenue: 467850000,
+          mang1Revenue: 200000000,
+          mang3Revenue: 267850000,
+        },
+        schedules: {},
+        closed: true,
+      }),
+      { preserveHistorical: true },
+    );
+
+    const buf = await wb.xlsx.writeBuffer();
+    const outWb = new ExcelJS.Workbook();
+    await outWb.xlsx.load(buf);
+
+    const wsSummary = outWb.getWorksheet('Báo Cáo Tổng Hợp')!;
+    const row0101 = findRowByDate(wsSummary, '2026-01-01', 3);
+    expect(row0101.getCell(8).value).toBe(200000000);
+    expect(row0101.getCell(9).value).toBe(0);
+    expect(row0101.getCell(10).value).toBe(267850000);
+    const kVal = row0101.getCell(11).value as { formula?: string; result?: number };
+    expect(kVal.formula).toBe('IF(COUNT(H3:J3)>0, SUM(H3:J3), "")');
+    expect(kVal.result).toBe(467850000);
+  });
+
+  it('F5: enforces Col I 4-tier precedence (explicit >0, historical 2026-10-11, CLOSE when closed, 0 when open)', async () => {
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.readFile('public/Bao_Cao_van_hanh_Mang_Truot.xlsx');
+
+    // Tier 1: explicit mang2Revenue > 0 wins even when M2 schedule is 00:00/00:00
+    upsertDayIntoExcelWorkbook(
+      wb,
+      makePayload({
+        date: '2026-11-10',
+        totalPassengers: 200,
+        meta: {
+          cableCarVisitors: 500,
+          paidGateVisitors: 200,
+          freeGateVisitors: 0,
+          nightComboVisitors: 0,
+          counterRevenue: 100000000,
+          mang1Revenue: 50000000,
+          mang2Revenue: 15000000,
+          mang3Revenue: 35000000,
+        },
+        schedules: {
+          1: { openTime: '08:30', closeTime: '17:00', pausedMinutes: 0, pauseLogs: [] },
+          2: { openTime: '00:00', closeTime: '00:00', pausedMinutes: 0, pauseLogs: [] },
+          3: { openTime: '08:30', closeTime: '19:00', pausedMinutes: 0, pauseLogs: [] },
+        },
+        closed: true,
+      }),
+    );
+
+    // Tier 2: 2026-10-11 preserves historical I=31,605,000 even though M2 has no hours
+    upsertDayIntoExcelWorkbook(
+      wb,
+      makePayload({
+        date: '2026-10-11',
+        totalPassengers: 1742,
+        meta: {
+          cableCarVisitors: 0,
+          paidGateVisitors: 0,
+          freeGateVisitors: 0,
+          nightComboVisitors: 0,
+          counterRevenue: 199015000,
+          mang1Revenue: 52330000,
+          mang3Revenue: 115080000,
+        },
+        schedules: {},
+        closed: true,
+      }),
+      { preserveHistorical: true },
+    );
+
+    // Tier 3: M1/M3 open, M2 closed, no historical M2 revenue -> I = 'CLOSE' (#FFFF0000)
+    upsertDayIntoExcelWorkbook(
+      wb,
+      makePayload({
+        date: '2026-11-11',
+        totalPassengers: 150,
+        meta: {
+          cableCarVisitors: 400,
+          paidGateVisitors: 150,
+          freeGateVisitors: 0,
+          nightComboVisitors: 0,
+          counterRevenue: 90000000,
+          mang1Revenue: 40000000,
+          mang3Revenue: 50000000,
+        },
+        schedules: {
+          1: { openTime: '08:30', closeTime: '17:00', pausedMinutes: 0, pauseLogs: [] },
+          2: { openTime: '', closeTime: '', pausedMinutes: 0, pauseLogs: [] },
+          3: { openTime: '08:30', closeTime: '19:00', pausedMinutes: 0, pauseLogs: [] },
+        },
+        closed: true,
+      }),
+    );
+
+    const wsSummary = wb.getWorksheet('Báo Cáo Tổng Hợp')!;
+    const r10 = findRowByDate(wsSummary, '2026-11-10', 3);
+    expect(r10.getCell(9).value).toBe(15000000);
+    expect((r10.getCell(11).value as { result?: number }).result).toBe(100000000);
+
+    const r1011 = findRowByDate(wsSummary, '2026-10-11', 3);
+    expect(r1011.getCell(8).value).toBe(52330000);
+    expect(r1011.getCell(9).value).toBe(31605000);
+    expect(r1011.getCell(10).value).toBe(115080000);
+    expect((r1011.getCell(11).value as { result?: number }).result).toBe(199015000);
+
+    const r11 = findRowByDate(wsSummary, '2026-11-11', 3);
+    expect(r11.getCell(8).value).toBe(40000000);
+    expect(r11.getCell(9).value).toBe(PER_CHUTE_CLOSED_MARKER);
+    expect(getSolidFillArgb(r11.getCell(9))).toBe('FFFF0000');
+    expect(r11.getCell(10).value).toBe(50000000);
+    expect((r11.getCell(11).value as { result?: number }).result).toBe(90000000);
+
+    // Transitioning 2026-11-11 from operating (with CLOSE red fill on Col I) to non-operating clears stale red fill on H/I/J
+    upsertDayIntoExcelWorkbook(
+      wb,
+      makePayload({
+        date: '2026-11-11',
+        totalPassengers: 0,
+        meta: {
+          cableCarVisitors: 0,
+          paidGateVisitors: 0,
+          freeGateVisitors: 0,
+          nightComboVisitors: 0,
+          counterRevenue: 0,
+          mang1Revenue: 0,
+          mang3Revenue: 0,
+        },
+        closed: false,
+      }),
+    );
+    expect(r11.getCell(8).value).toBeNull();
+    expect(r11.getCell(9).value).toBeNull();
+    expect(getSolidFillArgb(r11.getCell(9))).not.toBe('FFFF0000');
+    expect(r11.getCell(10).value).toBeNull();
+    expect(r11.getCell(11).value).toBe(CLOSED_CHUTE_MARKER);
+    expect(getSolidFillArgb(r11.getCell(11))).toBe('FFFF0000');
+  });
+
+  it('F5: does NOT fabricate passenger-ratio H/I/J splits on legacy unsplit payloads, and keeps closed M1/M3 CLOSE', async () => {
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.readFile('public/Bao_Cao_van_hanh_Mang_Truot.xlsx');
+
+    const m = emptyMatrix();
+    m['0830'].line1 = { single: 100, double: 50, rides: 150, passengers: 200 };
+    m['0830'].line5 = { single: 150, double: 75, rides: 225, passengers: 300 };
+
+    upsertDayIntoExcelWorkbook(
+      wb,
+      makePayload({
+        date: '2026-11-10',
+        matrix: m,
+        totalPassengers: 500,
+        meta: {
+          cableCarVisitors: 1000,
+          paidGateVisitors: 450,
+          freeGateVisitors: 50,
+          nightComboVisitors: 0,
+          counterRevenue: 100000000,
+        },
+        closed: true,
+      }),
+    );
+
+    const wsSummary = wb.getWorksheet('Báo Cáo Tổng Hợp')!;
+    const r10 = findRowByDate(wsSummary, '2026-11-10', 3);
+    expect(r10.getCell(8).value).toBeNull();
+    expect(r10.getCell(9).value).toBe(0);
+    expect(r10.getCell(10).value).toBeNull();
+    expect(r10.getCell(11).value).toBe(100000000);
+
+    // Explicit split with closed Máng 1 (00:00/00:00, mang1Revenue=0, mang3Revenue=80M) -> H='CLOSE', I=0, J=80M, K.result=80M
+    upsertDayIntoExcelWorkbook(
+      wb,
+      makePayload({
+        date: '2026-11-10',
+        totalPassengers: 300,
+        meta: {
+          cableCarVisitors: 900,
+          paidGateVisitors: 250,
+          freeGateVisitors: 50,
+          nightComboVisitors: 0,
+          counterRevenue: 0,
+          mang1Revenue: 0,
+          mang3Revenue: 80000000,
+        },
+        schedules: {
+          1: { openTime: '00:00', closeTime: '00:00', pausedMinutes: 0, pauseLogs: [] },
+          2: { openTime: '08:30', closeTime: '17:00', pausedMinutes: 0, pauseLogs: [] },
+          3: { openTime: '08:30', closeTime: '19:00', pausedMinutes: 0, pauseLogs: [] },
+        },
+        closed: true,
+      }),
+    );
+    expect(r10.getCell(8).value).toBe(PER_CHUTE_CLOSED_MARKER);
+    expect(getSolidFillArgb(r10.getCell(8))).toBe('FFFF0000');
+    expect(r10.getCell(9).value).toBe(0);
+    expect(r10.getCell(10).value).toBe(80000000);
+    expect((r10.getCell(11).value as { result?: number }).result).toBe(80000000);
+  });
+
+  it('F5: reconcileClosedDaysWithoutCounterRevenue preserves 2026-10-11 Máng 2 (31,605,000), normalizes open M2 null->0, preserves unsplit K, and recomputes Tổng cộng', async () => {
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.readFile('public/Bao_Cao_van_hanh_Mang_Truot.xlsx');
+
+    reconcileClosedDaysWithoutCounterRevenue(wb, {
+      fromDate: '2026-01-01',
+      toDate: '2026-11-06',
+      fillMissingDates: true,
+    });
+
+    const buf = await wb.xlsx.writeBuffer();
+    const outWb = new ExcelJS.Workbook();
+    await outWb.xlsx.load(buf);
+
+    const wsSummary = outWb.getWorksheet('Báo Cáo Tổng Hợp')!;
+
+    // 2026-10-11 must preserve historical Máng 2 revenue (31,605,000) even without Máng 2 hours
+    const r1011 = findRowByDate(wsSummary, '2026-10-11', 3);
+    expect(r1011.getCell(8).value).toBe(52330000);
+    expect(r1011.getCell(9).value).toBe(31605000);
+    expect(r1011.getCell(10).value).toBe(115080000);
+    expect((r1011.getCell(11).value as { result?: number }).result).toBe(199015000);
+
+    // Open-M2 operating rows normalize I=null to 0 without overwriting static K or H/J
+    for (const d of ['2026-01-01', '2026-11-03']) {
+      const row = findRowByDate(wsSummary, d, 3);
+      expect(row.getCell(9).value).toBe(0);
+      expect(getSolidFillArgb(row.getCell(9))).not.toBe('FFFF0000');
+    }
+    const r1104 = findRowByDate(wsSummary, '2026-11-04', 3);
+    expect(r1104.getCell(8).value).toBeNull();
+    expect(r1104.getCell(9).value).toBe(0);
+    expect(r1104.getCell(10).value).toBeNull();
+    expect(r1104.getCell(11).value).toBe(279220000);
+
+    const r1105 = findRowByDate(wsSummary, '2026-11-05', 3);
+    expect(r1105.getCell(8).value).toBeNull();
+    expect(r1105.getCell(9).value).toBe(0);
+    expect(r1105.getCell(10).value).toBeNull();
+    expect(r1105.getCell(11).value).toBe(313745000);
+
+    // Tổng cộng matches sum of all Col K values
+    let totalRowIdx = -1;
+    let sumK = 0;
+    for (let r = 3; r <= wsSummary.rowCount; r++) {
+      const v1 = wsSummary.getRow(r).getCell(1).value;
+      if (String(v1 ?? '').trim() === 'Tổng cộng') {
+        totalRowIdx = r;
+        break;
+      }
+      const k = wsSummary.getRow(r).getCell(11).value;
+      if (typeof k === 'number') sumK += k;
+      else if (k && typeof k === 'object' && 'result' in k && typeof k.result === 'number') sumK += k.result;
+    }
+    expect(totalRowIdx).toBeGreaterThan(3);
+    const totK = wsSummary.getRow(totalRowIdx).getCell(11).value as { formula?: string; result?: number };
+    expect(totK.formula).toBe(`SUM(K3:K${totalRowIdx - 1})`);
+    expect(totK.result).toBe(sumK);
   });
 });

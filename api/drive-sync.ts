@@ -44,7 +44,20 @@ export interface DriveSyncResult {
   reconciledDates: number;
 }
 
-async function defaultDownloadDriveBuffer(fileId: string, token?: string): Promise<Buffer | null> {
+async function execGdrive(args: string[], options: { timeout: number }): Promise<void> {
+  try {
+    await execFileAsync('gdrive', args, options);
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException | undefined)?.code;
+    if (process.platform === 'win32' && code === 'ENOENT') {
+      await execFileAsync(process.env.ComSpec ?? 'cmd.exe', ['/d', '/c', 'gdrive', ...args], options);
+      return;
+    }
+    throw err;
+  }
+}
+
+export async function defaultDownloadDriveBuffer(fileId: string, token?: string): Promise<Buffer | null> {
   if (token) {
     try {
       const res = await fetch(`https://www.googleapis.com/drive/v3/files/${fileId}?alt=media`, {
@@ -61,12 +74,12 @@ async function defaultDownloadDriveBuffer(fileId: string, token?: string): Promi
   let tmpDir: string | null = null;
   try {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mt-drive-'));
-    await execFileAsync('gdrive', ['files', 'download', fileId, '--destination', tmpDir, '--overwrite'], {
+    const tmpFile = path.join(tmpDir, DRIVE_FILE_NAME);
+    await execGdrive(['readonly', 'download', fileId, '--out', tmpFile], {
       timeout: 25_000,
     });
-    const downloaded = path.join(tmpDir, DRIVE_FILE_NAME);
-    if (fs.existsSync(downloaded)) {
-      return fs.readFileSync(downloaded);
+    if (fs.existsSync(tmpFile)) {
+      return fs.readFileSync(tmpFile);
     }
     const firstXlsx = fs.readdirSync(tmpDir).find((f) => f.endsWith('.xlsx'));
     if (firstXlsx) {
@@ -138,7 +151,7 @@ export async function syncDriveWorkbook(
   const runGdriveCliUpdate =
     deps.runGdriveCliUpdate ??
     (async (fileId: string, filePath: string) => {
-      await execFileAsync('gdrive', ['mutate', 'update', fileId, filePath, '--json'], { timeout: 25_000 });
+      await execGdrive(['mutate', 'update', fileId, filePath, '--json'], { timeout: 25_000 });
     });
 
   // 1. Ưu tiên tải bản live mới nhất trên Google Drive để bảo toàn toàn bộ dữ liệu lịch sử

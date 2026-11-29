@@ -303,4 +303,59 @@ describe('useActor & useRealtimeDriveSync reliability', () => {
 
     harness.unmount();
   });
+
+  it('propagates split-revenue snapshots and equal-total re-split updates after 1200ms debounce', async () => {
+    reactState.contextValue = {
+      loading: false,
+      user: { uid: 'u1', displayName: 'Admin', email: 'admin@example.com' } as AuthState['user'],
+      profile: { uid: 'u1', email: 'admin@example.com', displayName: 'Admin', approved: true, mang: 1 },
+      access: { kind: 'superadmin' },
+      signIn: async () => {},
+      signOut: async () => {},
+    } satisfies AuthState;
+
+    const harness = mountHarness(() => {
+      const actor = useActor();
+      useRealtimeDriveSync('2026-11-10', actor);
+      return actor;
+    });
+
+    snapshotListeners.get('days/2026-11-10')!({
+      data: () => ({
+        mang1Revenue: 60_000_000,
+        mang2Revenue: 0,
+        mang3Revenue: 40_000_000,
+        counterRevenue: 100_000_000,
+        closed: false,
+      }),
+    });
+    snapshotListeners.get('days/2026-11-10/entries')!({ docs: [] });
+    snapshotListeners.get('days/2026-11-10/schedules')!({ docs: [] });
+    snapshotListeners.get('settings/app')!({ data: () => ({ sheetsWebhookUrl: '' }) });
+
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    // Equal-total re-split (60M/40M -> 55M/45M, total unchanged at 100M) must still trigger sync
+    snapshotListeners.get('days/2026-11-10')!({
+      data: () => ({
+        mang1Revenue: 55_000_000,
+        mang2Revenue: 0,
+        mang3Revenue: 45_000_000,
+        counterRevenue: 100_000_000,
+        closed: false,
+      }),
+    });
+
+    await vi.advanceTimersByTimeAsync(1250);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const body = JSON.parse((fetchMock.mock.calls[0] as unknown as [string, { body: string }])[1].body);
+    expect(body.date).toBe('2026-11-10');
+    expect(body.meta.mang1Revenue).toBe(55_000_000);
+    expect(body.meta.mang2Revenue).toBe(0);
+    expect(body.meta.mang3Revenue).toBe(45_000_000);
+    expect(body.meta.counterRevenue).toBe(100_000_000);
+
+    harness.unmount();
+  });
 });

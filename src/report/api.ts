@@ -15,9 +15,11 @@ import {
   EMPTY_META,
   buildMatrix,
   emptyMatrix,
+  hasSplitRevenue,
   legacySheetsPayload,
   matrixTotal,
   resolveFreeGate,
+  resolveTotalRevenue,
   type DayMeta,
   type Matrix,
   type Schedules,
@@ -38,6 +40,29 @@ export interface DayInfo {
 
 const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
 
+const nonNegInt = (v: unknown): number =>
+  typeof v === 'number' && Number.isFinite(v) ? Math.max(0, Math.round(v)) : 0;
+
+const optInt = (v: unknown): number | undefined =>
+  typeof v === 'number' && Number.isFinite(v) ? Math.max(0, Math.round(v)) : undefined;
+
+/** Đọc DayMeta từ Firestore document: giữ nguyên 0 hợp lệ và bỏ qua trường tách máng chưa nhập. */
+export function readDayMeta(d: Record<string, unknown>): DayMeta {
+  const m1 = optInt(d.mang1Revenue);
+  const m2 = optInt(d.mang2Revenue);
+  const m3 = optInt(d.mang3Revenue);
+  return {
+    cableCarVisitors: num(d.cableCarVisitors),
+    paidGateVisitors: num(d.paidGateVisitors),
+    freeGateVisitors: num(d.freeGateVisitors),
+    nightComboVisitors: num(d.nightComboVisitors),
+    counterRevenue: num(d.counterRevenue),
+    ...(m1 !== undefined ? { mang1Revenue: m1 } : {}),
+    ...(m2 !== undefined ? { mang2Revenue: m2 } : {}),
+    ...(m3 !== undefined ? { mang3Revenue: m3 } : {}),
+  };
+}
+
 /** days/{date}: thông số nhập tay + trạng thái chốt. null khi đang tải. */
 export function useDay(date: string): DayInfo | null {
   const [info, setInfo] = useState<DayInfo | null>(null);
@@ -48,13 +73,7 @@ export function useDay(date: string): DayInfo | null {
       (snap) => {
         const d = snap.data({ serverTimestamps: 'estimate' }) ?? {};
         setInfo({
-          meta: {
-            cableCarVisitors: num(d.cableCarVisitors),
-            paidGateVisitors: num(d.paidGateVisitors),
-            freeGateVisitors: num(d.freeGateVisitors),
-            nightComboVisitors: num(d.nightComboVisitors),
-            counterRevenue: num(d.counterRevenue),
-          },
+          meta: readDayMeta(d),
           closed: d.closed === true,
           closedByName: d.closedByName,
           closedAt: d.closedAt?.toDate?.() ?? null,
@@ -122,9 +141,30 @@ export function useSchedules(date: string): Schedules {
 const dayRef = (date: string) => doc(db, 'days', date);
 
 export function saveMeta(date: string, meta: DayMeta, by: Reviewer): Promise<void> {
+  const m1 = optInt(meta.mang1Revenue);
+  const m2 = optInt(meta.mang2Revenue);
+  const m3 = optInt(meta.mang3Revenue);
+  const cleanMeta: DayMeta = {
+    cableCarVisitors: nonNegInt(meta.cableCarVisitors),
+    paidGateVisitors: nonNegInt(meta.paidGateVisitors),
+    freeGateVisitors: nonNegInt(meta.freeGateVisitors),
+    nightComboVisitors: nonNegInt(meta.nightComboVisitors),
+    counterRevenue: nonNegInt(meta.counterRevenue),
+    ...(m1 !== undefined ? { mang1Revenue: m1 } : {}),
+    ...(m2 !== undefined ? { mang2Revenue: m2 } : {}),
+    ...(m3 !== undefined ? { mang3Revenue: m3 } : {}),
+  };
+  cleanMeta.counterRevenue = resolveTotalRevenue(cleanMeta);
+
   return setDoc(
     dayRef(date),
-    { date, ...meta, metaUpdatedBy: by.uid, metaUpdatedByName: by.name.slice(0, 100), metaUpdatedAt: serverTimestamp() },
+    {
+      date,
+      ...cleanMeta,
+      metaUpdatedBy: by.uid,
+      metaUpdatedByName: by.name.slice(0, 100),
+      metaUpdatedAt: serverTimestamp(),
+    },
     { merge: true },
   );
 }
@@ -513,13 +553,7 @@ export async function fetchAllEnteredDays(
       ]);
 
       const rawDay = daySnap.data() ?? {};
-      const dayMeta: DayMeta = {
-        cableCarVisitors: num(rawDay.cableCarVisitors),
-        paidGateVisitors: num(rawDay.paidGateVisitors),
-        freeGateVisitors: num(rawDay.freeGateVisitors),
-        nightComboVisitors: num(rawDay.nightComboVisitors),
-        counterRevenue: num(rawDay.counterRevenue),
-      };
+      const dayMeta: DayMeta = readDayMeta(rawDay);
 
       const entries = entriesSnap.docs.map(toEntry);
       const matrix = buildMatrix(entries, (s) => isActive(s));
@@ -545,7 +579,11 @@ export async function fetchAllEnteredDays(
       }
 
       const hasEntries = entries.length > 0;
-      const hasMeta = dayMeta.cableCarVisitors > 0 || dayMeta.paidGateVisitors > 0 || dayMeta.counterRevenue > 0;
+      const hasMeta =
+        dayMeta.cableCarVisitors > 0 ||
+        dayMeta.paidGateVisitors > 0 ||
+        resolveTotalRevenue(dayMeta) > 0 ||
+        hasSplitRevenue(dayMeta);
       const hasSchedules = Object.values(schedules).some(
         (s) => s.openTime || s.closeTime || s.pausedMinutes > 0 || (s.pauseLogs?.length ?? 0) > 0,
       );

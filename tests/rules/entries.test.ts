@@ -383,6 +383,111 @@ describe('ngày: số liệu đối soát, chốt ngày', () => {
     await assertFails(as(NEWBIE).doc(`days/${TODAY}`).get());
     await assertFails(as(NEWBIE).doc(`days/${TODAY}`).set(meta('newbie')));
   });
+
+  it('members save valid split revenue fields (including 0, omitting mang2Revenue, max bounds, and merge onto legacy doc)', async () => {
+    await assertSucceeds(
+      as(A)
+        .doc(`days/${TODAY}`)
+        .set(
+          meta('a', {
+            mang1Revenue: 150_000_000,
+            mang3Revenue: 200_000_000,
+            counterRevenue: 350_000_000,
+          }),
+          { merge: true },
+        ),
+    );
+
+    await assertSucceeds(
+      as(B)
+        .doc(`days/${TODAY}`)
+        .set(
+          meta('b', {
+            mang1Revenue: 0,
+            mang2Revenue: 0,
+            mang3Revenue: 0,
+            counterRevenue: 0,
+          }),
+          { merge: true },
+        ),
+    );
+
+    await assertSucceeds(
+      as(A)
+        .doc(`days/${YESTERDAY}`)
+        .set(
+          meta('a', {
+            date: YESTERDAY,
+            mang1Revenue: 100_000_000_000,
+            mang2Revenue: 100_000_000_000,
+            mang3Revenue: 100_000_000_000,
+            counterRevenue: 300_000_000_000,
+          }),
+          { merge: true },
+        ),
+    );
+
+    // Merge split fields onto existing legacy unsplit doc
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await ctx.firestore().doc('days/2026-11-05').set({
+        date: '2026-11-05',
+        counterRevenue: 120_000_000,
+        closed: false,
+      });
+    });
+    await assertSucceeds(
+      as(A)
+        .doc('days/2026-11-05')
+        .set(
+          meta('a', {
+            date: '2026-11-05',
+            mang1Revenue: 70_000_000,
+            mang3Revenue: 50_000_000,
+            counterRevenue: 120_000_000,
+          }),
+          { merge: true },
+        ),
+    );
+  });
+
+  it('rejects invalid split revenue writes (negative, float, non-int, over-bound, unknown fields)', async () => {
+    await assertFails(as(A).doc(`days/${TODAY}`).set(meta('a', { mang1Revenue: -1 })));
+    await assertFails(as(A).doc(`days/${TODAY}`).set(meta('a', { mang2Revenue: -1 })));
+    await assertFails(as(A).doc(`days/${TODAY}`).set(meta('a', { mang3Revenue: -1 })));
+
+    await assertFails(as(A).doc(`days/${TODAY}`).set(meta('a', { mang1Revenue: 1.5 })));
+    await assertFails(as(A).doc(`days/${TODAY}`).set(meta('a', { mang2Revenue: 0.5 })));
+    await assertFails(as(A).doc(`days/${TODAY}`).set(meta('a', { mang3Revenue: 10.25 })));
+
+    await assertFails(as(A).doc(`days/${TODAY}`).set(meta('a', { mang1Revenue: '100' })));
+    await assertFails(as(A).doc(`days/${TODAY}`).set(meta('a', { mang3Revenue: null })));
+
+    await assertFails(as(A).doc(`days/${TODAY}`).set(meta('a', { mang1Revenue: 100_000_000_001 })));
+    await assertFails(as(A).doc(`days/${TODAY}`).set(meta('a', { mang2Revenue: 100_000_000_001 })));
+    await assertFails(as(A).doc(`days/${TODAY}`).set(meta('a', { mang3Revenue: 100_000_000_001 })));
+    await assertFails(as(A).doc(`days/${TODAY}`).set(meta('a', { counterRevenue: 300_000_000_001 })));
+
+    await assertFails(as(A).doc(`days/${TODAY}`).set(meta('a', { mang4Revenue: 100 })));
+    await assertFails(as(A).doc(`days/${TODAY}`).set(meta('a', { totalRevenue: 100 })));
+  });
+
+  it('closed day rejects member split revenue updates while super admin can update', async () => {
+    await as(A).doc(`days/${TODAY}`).set(close('a'));
+    await assertFails(
+      as(B)
+        .doc(`days/${TODAY}`)
+        .set(meta('b', { mang1Revenue: 10_000_000, mang3Revenue: 20_000_000, counterRevenue: 30_000_000 }), {
+          merge: true,
+        }),
+    );
+    await assertSucceeds(
+      as(ADMIN)
+        .doc(`days/${TODAY}`)
+        .set(meta('admin', { mang1Revenue: 10_000_000, mang3Revenue: 20_000_000, counterRevenue: 30_000_000 }), {
+          merge: true,
+        }),
+    );
+  });
 });
 
 describe('giờ chạy máng', () => {

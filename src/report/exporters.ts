@@ -1,7 +1,7 @@
 import { LINE_LABEL, MANGS, TIME_SLOTS, mangById } from '../config';
 import { STATUS_LABEL, formatDuration, linesTotals, sortNewestFirst, sumPauseRecordsMinutes, type Entry } from '../entries/model';
 import { clockVN } from '../time';
-import { ALL_LINES, META_LABEL, sumLines, type DayMeta, type Matrix, type ReportMetrics, type Schedules } from './compute';
+import { ALL_LINES, META_LABEL, resolveTotalRevenue, sumLines, type DayMeta, type Matrix, type ReportMetrics, type Schedules } from './compute';
 import {
   DRIVE_FILE_NAME,
   filterWorkbookByDateRange,
@@ -158,11 +158,13 @@ export async function exportExcel(opts: {
   ws.addRow(['Tổng lượt xe', opts.metrics.total.rides]);
   ws.addRow(['Tỷ lệ chơi / Cáp (%)', opts.metrics.conversionRate === null ? '' : Number(opts.metrics.conversionRate.toFixed(1))]);
   ws.addRow(['TB chuyến / giờ cao điểm (11h-15h)', opts.metrics.peakAvgRides]);
-  for (const k of Object.keys(META_LABEL) as (keyof DayMeta)[]) ws.addRow([META_LABEL[k], opts.meta[k]]);
+  for (const k of Object.keys(META_LABEL) as (keyof DayMeta)[]) {
+    ws.addRow([META_LABEL[k], k === 'counterRevenue' ? resolveTotalRevenue(opts.meta) : opts.meta[k]]);
+  }
   ws.addRow([]);
 
-  const counterRevenue = Number(opts.meta?.counterRevenue);
-  const hasCounterRevenue = Number.isFinite(counterRevenue) && counterRevenue > 0;
+  const counterRevenue = resolveTotalRevenue(opts.meta);
+  const hasCounterRevenue = counterRevenue > 0;
 
   ws.addRow(['Máng', 'Khách', 'Lượt xe', 'Xe đơn', 'Xe đôi', 'Giờ mở', 'Giờ đóng', 'Tạm dừng (phút)', 'Giờ chạy']).font = bold;
   for (const x of opts.metrics.mangs) {

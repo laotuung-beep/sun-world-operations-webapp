@@ -14,6 +14,9 @@ export interface DayMeta {
   freeGateVisitors: number;
   nightComboVisitors: number;
   counterRevenue: number;
+  mang1Revenue?: number;
+  mang2Revenue?: number;
+  mang3Revenue?: number;
 }
 
 export const EMPTY_META: DayMeta = {
@@ -24,13 +27,82 @@ export const EMPTY_META: DayMeta = {
   counterRevenue: 0,
 };
 
-export const META_LABEL: Record<keyof DayMeta, string> = {
+export type LegacyMetaKey =
+  | 'cableCarVisitors'
+  | 'paidGateVisitors'
+  | 'freeGateVisitors'
+  | 'nightComboVisitors'
+  | 'counterRevenue';
+
+export type EditableMetaKey =
+  | 'cableCarVisitors'
+  | 'paidGateVisitors'
+  | 'freeGateVisitors'
+  | 'nightComboVisitors'
+  | 'mang1Revenue'
+  | 'mang3Revenue';
+
+export const EDITABLE_META_KEYS: readonly EditableMetaKey[] = [
+  'cableCarVisitors',
+  'paidGateVisitors',
+  'freeGateVisitors',
+  'nightComboVisitors',
+  'mang1Revenue',
+  'mang3Revenue',
+] as const;
+
+export const EDITABLE_META_LABEL: Record<EditableMetaKey, string> = {
+  cableCarVisitors: 'Khách lên cáp',
+  paidGateVisitors: 'Khách tính phí',
+  freeGateVisitors: 'Khách miễn phí',
+  nightComboVisitors: 'Khách combo đêm',
+  mang1Revenue: 'Doanh thu Máng 1',
+  mang3Revenue: 'Doanh thu Máng 3',
+};
+
+/**
+ * Giữ đúng 5 khóa enumerable legacy cho exporters.ts trong khi vẫn an toàn kiểu khi index theo keyof DayMeta.
+ */
+export const META_LABEL: Record<LegacyMetaKey, string> & Partial<Record<keyof DayMeta, string>> = {
   cableCarVisitors: 'Khách lên cáp',
   paidGateVisitors: 'Khách tính phí',
   freeGateVisitors: 'Khách miễn phí',
   nightComboVisitors: 'Khách combo đêm',
   counterRevenue: 'Doanh thu vé quầy (đ)',
 };
+
+const isFiniteNumber = (v: unknown): v is number =>
+  typeof v === 'number' && Number.isFinite(v);
+
+const toNonNegativeInt = (v: unknown): number =>
+  isFiniteNumber(v) ? Math.max(0, Math.round(v)) : 0;
+
+/** Kiểm tra DayMeta đã có ít nhất một trường doanh thu tách riêng theo máng hợp lệ hay chưa. */
+export function hasSplitRevenue(meta?: Partial<DayMeta> | null): boolean {
+  if (!meta) return false;
+  return (
+    isFiniteNumber(meta.mang1Revenue) ||
+    isFiniteNumber(meta.mang2Revenue) ||
+    isFiniteNumber(meta.mang3Revenue)
+  );
+}
+
+/**
+ * Tổng doanh thu hiển thị & đối soát:
+ * - Nếu đã có doanh thu tách riêng (ít nhất 1 trong mang1Revenue/mang2Revenue/mang3Revenue): cộng tổng các máng (nguyên >= 0).
+ * - Nếu chưa có số liệu tách riêng (ngày cũ): dùng counterRevenue làm phương án dự phòng (nguyên >= 0).
+ */
+export function resolveTotalRevenue(meta?: Partial<DayMeta> | null): number {
+  if (!meta) return 0;
+  if (hasSplitRevenue(meta)) {
+    return (
+      toNonNegativeInt(meta.mang1Revenue) +
+      toNonNegativeInt(meta.mang2Revenue) +
+      toNonNegativeInt(meta.mang3Revenue)
+    );
+  }
+  return toNonNegativeInt(meta.counterRevenue);
+}
 
 /** Ngày bắt đầu áp dụng công thức tự động Khách miễn phí = Khách chơi máng - Khách tính phí (12/02/2026). */
 export const FREE_GATE_FORMULA_START_DATE = '2026-02-12';
@@ -199,6 +271,7 @@ export function legacySheetsPayload(date: string, m: Matrix, meta: DayMeta, sche
     report: {
       date,
       ...meta,
+      counterRevenue: resolveTotalRevenue(meta),
       ticketPriceDefault: 70000,
       schedules: { mang1: sched(1), mang2: sched(2), mang3: sched(3) },
       hourSlots: TIME_SLOTS.map((s) => ({

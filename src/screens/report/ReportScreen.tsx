@@ -12,6 +12,7 @@ import {
   matrixTotal,
   reportMetrics,
   resolveFreeGate,
+  resolveTotalRevenue,
   type DayMeta,
 } from '../../report/compute';
 import {
@@ -99,9 +100,11 @@ export function ReportScreen({
   const displayConversionRate =
     (meta?.cableCarVisitors ?? 0) > 0 ? (displayTotalPassengers / meta!.cableCarVisitors) * 100 : 0;
 
+  const displayTotalRevenue = resolveTotalRevenue(meta);
+
   const { revenueGrowth, passengersGrowth, conversionGrowth } = useGrowthRates({
     date,
-    currentRevenue: meta?.counterRevenue ?? 0,
+    currentRevenue: displayTotalRevenue,
     currentPassengers: displayTotalPassengers,
     currentConversionRate: displayConversionRate,
   });
@@ -262,7 +265,7 @@ export function ReportScreen({
         />
 
         {/* TẦNG 1: DOANH THU PREMIER RED HERO CARD */}
-        <RevenueHeroCard revenue={meta.counterRevenue} growth={revenueGrowth} />
+        <RevenueHeroCard revenue={displayTotalRevenue} growth={revenueGrowth} />
 
         {/* TẦNG 2: CHỈ SỐ VẬN HÀNH (KHÁCH CHƠI MÁNG & TỶ LỆ CHƠI / CÁP) */}
         <OperationalKpiCard
@@ -276,6 +279,7 @@ export function ReportScreen({
 
         {/* TẦNG 3: ĐỐI SOÁT CÁP TREO & CỔNG (LƯỚI 2X2) */}
         <ReconciliationGrid
+          key={date}
           date={date}
           meta={meta}
           displayTotalPassengers={displayTotalPassengers}

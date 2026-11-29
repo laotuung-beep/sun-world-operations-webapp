@@ -1,5 +1,6 @@
 import { useMemo } from 'react';
 import { useDay } from '../../../report/api';
+import { resolveTotalRevenue } from '../../../report/compute';
 import type { GrowthData } from './GrowthBadge';
 
 /**
@@ -98,7 +99,7 @@ export function useGrowthRates({
   const fallbackConversion = isBaseline09 ? 4.2 : undefined;
 
   // Extract previous metrics if available from Firestore
-  const prevRevenue = prevDay?.meta?.counterRevenue;
+  const prevRevenue = prevDay?.meta ? resolveTotalRevenue(prevDay.meta) : undefined;
   const prevPassengers = prevDay?.meta
     ? (prevDay.meta.paidGateVisitors || 0) + (prevDay.meta.freeGateVisitors || 0)
     : undefined;
