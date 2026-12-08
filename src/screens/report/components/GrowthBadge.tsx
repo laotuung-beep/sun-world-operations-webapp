@@ -38,9 +38,9 @@ export function GrowthBadge({ growth, variant = 'kpi', className = '' }: GrowthB
 
     return (
       <span
-        className={`bg-white ${textColorClass} shadow-2xs px-2.5 py-0.5 sm:py-1 rounded-md sm:rounded-lg text-xs font-bold font-numeric inline-flex items-center gap-1 border border-white/40 shrink-0 ${className}`}
+        className={`bg-white ${textColorClass} shadow-2xs px-2 sm:px-2.5 py-0.5 sm:py-1 rounded-md sm:rounded-lg text-[0.6875rem] sm:text-xs font-bold font-numeric inline-flex items-center gap-1 border border-white/40 shrink-0 whitespace-nowrap leading-[1.35] ${className}`}
       >
-        <span className="text-[10px] sm:text-xs leading-none">{arrow}</span>
+        <span className="text-[0.5625rem] sm:text-[0.6875rem] leading-none">{arrow}</span>
         <span>{formatted}</span>
       </span>
     );
@@ -56,9 +56,9 @@ export function GrowthBadge({ growth, variant = 'kpi', className = '' }: GrowthB
 
   return (
     <span
-      className={`${styleClass} border px-1.5 sm:px-2 py-0.5 rounded-md text-[10px] sm:text-xs font-bold font-numeric inline-flex items-center gap-0.5 shrink-0 ${className}`}
+      className={`${styleClass} border px-1 sm:px-2 py-0.5 rounded-md text-[0.5625rem] sm:text-xs font-bold font-numeric inline-flex items-center gap-0.5 shrink-0 whitespace-nowrap leading-[1.35] ${className}`}
     >
-      <span className="text-[9px] sm:text-[10px] leading-none">{arrow}</span>
+      <span className="text-[0.5rem] sm:text-[0.625rem] leading-none">{arrow}</span>
       <span>{formatted}</span>
     </span>
   );

@@ -48,13 +48,13 @@ export function ReconciliationGrid({
   const [editMeta, setEditMeta] = useState(false);
 
   return (
-    <div className="bg-white border border-[#E5E7EB] rounded-2xl p-4 sm:p-5 shadow-xs space-y-3">
+    <div className="bg-white border border-[#E5E7EB] rounded-2xl p-3 sm:p-5 shadow-xs space-y-2.5 sm:space-y-3">
       <div className="flex items-center justify-between gap-2 w-full">
-        <div className="flex items-center gap-2 min-w-0">
-          <span className="w-8 h-8 rounded-lg bg-sky-50 border border-sky-200 text-sky-700 flex items-center justify-center shrink-0">
-            <CableCar className="w-[18px] h-[18px]" strokeWidth={2.1} />
+        <div className="flex items-center gap-2 flex-1 min-w-0">
+          <span className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg bg-sky-50 border border-sky-200 text-sky-700 flex items-center justify-center shrink-0">
+            <CableCar className="w-4 h-4 sm:w-[18px] sm:h-[18px]" strokeWidth={2.1} />
           </span>
-          <h2 className="text-xs sm:text-sm font-bold tracking-wide uppercase text-[#20242B] leading-tight">
+          <h2 className="text-[0.75rem] sm:text-sm font-bold tracking-normal sm:tracking-wide uppercase text-[#20242B] leading-[1.3]">
             ĐỐI SOÁT CÁP TREO &amp; CỔNG
           </h2>
         </div>
@@ -63,7 +63,7 @@ export function ReconciliationGrid({
             type="button"
             data-no-capture
             onClick={() => setEditMeta((v) => !v)}
-            className="text-xs font-semibold px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-xl whitespace-nowrap shrink-0 border border-[#E5E7EB] bg-white hover:bg-[#F5F6F8] text-[#20242B] inline-flex items-center gap-1.5 shadow-2xs cursor-pointer transition-all active:scale-[0.98]"
+            className="text-[0.6875rem] sm:text-xs font-semibold px-2 sm:px-3 py-1 sm:py-1.5 rounded-xl whitespace-nowrap shrink-0 border border-[#E5E7EB] bg-white hover:bg-[#F5F6F8] text-[#20242B] inline-flex items-center gap-1.5 shadow-2xs cursor-pointer transition-all active:scale-[0.98]"
           >
             {editMeta ? <X className="w-3.5 h-3.5 text-[#6B7280]" /> : <Pen className="w-3.5 h-3.5 text-[#6B7280]" />}
             <span>{editMeta ? 'Đóng' : 'Chỉnh sửa số liệu'}</span>
@@ -80,21 +80,25 @@ export function ReconciliationGrid({
           onDone={() => setEditMeta(false)}
         />
       ) : (
-        <div className="grid grid-cols-2 gap-2.5 sm:gap-3">
+        <div className="grid grid-cols-2 gap-2 sm:gap-3">
           {CARDS.map((c) => (
             <div
               key={c.key}
-              className="bg-[#FAFAFA] border border-[#EAECEF] rounded-xl sm:rounded-2xl p-3 sm:p-4 flex flex-col justify-between"
+              className="bg-[#FAFAFA] border border-[#EAECEF] rounded-xl sm:rounded-2xl p-2.5 sm:p-4 flex flex-col justify-between gap-1.5 sm:gap-2 min-w-0"
             >
-              <div className="flex items-center justify-between gap-1.5">
-                <span className="text-xs font-semibold text-[#64748B]">{c.label}</span>
-                <span className={`w-6 h-6 rounded-md flex items-center justify-center shrink-0 ${c.tone}`}>
-                  <c.icon className="w-3.5 h-3.5" strokeWidth={2.2} />
+              <div className="flex items-center justify-between gap-1.5 min-w-0">
+                <span className="text-[0.6875rem] sm:text-xs font-semibold text-[#64748B] leading-[1.35] flex-1 min-w-0">
+                  {c.label}
+                </span>
+                <span className={`w-5 h-5 sm:w-6 sm:h-6 rounded-md flex items-center justify-center shrink-0 ${c.tone}`}>
+                  <c.icon className="w-3 h-3 sm:w-3.5 sm:h-3.5" strokeWidth={2.2} />
                 </span>
               </div>
-              <div className="text-2xl sm:text-3xl font-bold font-numeric tabular-nums text-[#20242B] mt-1.5 leading-none">
-                {fmt.format(meta[c.key])}{' '}
-                <span className="text-xs sm:text-sm font-normal italic text-[#64748B] ml-0.5 sm:ml-1">khách</span>
+              <div className="text-[clamp(1.25rem,0.9rem+1.8vw,1.875rem)] font-bold font-numeric tabular-nums text-[#20242B] leading-[1.2] flex items-baseline flex-wrap gap-x-1">
+                <span>{fmt.format(meta[c.key])}</span>
+                <span className="text-[0.6875rem] sm:text-sm font-normal italic text-[#64748B] leading-none">
+                  khách
+                </span>
               </div>
             </div>
           ))}

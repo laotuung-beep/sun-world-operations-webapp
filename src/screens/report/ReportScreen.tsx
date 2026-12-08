@@ -299,29 +299,29 @@ export function ReportScreen({
               return (
                 <div
                   key={x.mang}
-                  className="grid grid-cols-3 gap-2 bg-[#F5F6F8] p-2 rounded-xl border border-[#E5E7EB]"
+                  className="grid grid-cols-3 gap-1.5 sm:gap-2 bg-[#F5F6F8] p-1.5 sm:p-2 rounded-xl border border-[#E5E7EB]"
                 >
-                  <div className="bg-white p-2.5 rounded-lg border border-[#E5E7EB] text-center flex flex-col items-center justify-center">
-                    <img src={m.badge} alt={m.name} className="h-6 object-contain mb-1" />
-                    <div className="font-numeric font-bold tabular-nums text-[#20242B] text-sm">
+                  <div className="bg-white p-2 sm:p-2.5 rounded-lg border border-[#E5E7EB] text-center flex flex-col items-center justify-center min-w-0">
+                    <img src={m.badge} alt={m.name} className="h-5 sm:h-6 object-contain mb-1" />
+                    <div className="font-numeric font-bold tabular-nums text-[#20242B] text-xs sm:text-sm leading-snug">
                       {n(x.totals.rides)} xe
                     </div>
                   </div>
-                  <div className="bg-white p-2.5 rounded-lg border border-[#E5E7EB] text-center">
-                    <p className="text-[10px] text-[#6B7280] font-medium">Khách {m.short}</p>
+                  <div className="bg-white p-2 sm:p-2.5 rounded-lg border border-[#E5E7EB] text-center min-w-0">
+                    <p className="text-[0.625rem] text-[#6B7280] font-medium leading-snug">Khách {m.short}</p>
                     <div
-                      className="mt-0.5 font-numeric font-bold tabular-nums text-sm"
+                      className="mt-0.5 font-numeric font-bold tabular-nums text-xs sm:text-sm leading-snug"
                       style={{ color: m.id === 3 ? '#D71920' : m.color }}
                     >
                       {n(x.totals.passengers)}
                     </div>
-                    <p className="text-[9.5px] text-[#6B7280] tabular-nums">
+                    <p className="text-[0.5625rem] sm:text-[0.625rem] text-[#6B7280] tabular-nums leading-snug">
                       {n(x.totals.single)} đơn · {n(x.totals.double)} đôi
                     </p>
                   </div>
-                  <div className="bg-white p-2.5 rounded-lg border border-[#E5E7EB] text-center">
-                    <p className="text-[10px] text-[#6B7280] font-medium">Giờ chạy {m.short}</p>
-                    <div className="mt-0.5 font-numeric font-bold tabular-nums text-[#20242B] text-sm">
+                  <div className="bg-white p-2 sm:p-2.5 rounded-lg border border-[#E5E7EB] text-center min-w-0">
+                    <p className="text-[0.625rem] text-[#6B7280] font-medium leading-snug">Giờ chạy {m.short}</p>
+                    <div className="mt-0.5 font-numeric font-bold tabular-nums text-[#20242B] text-xs sm:text-sm leading-snug">
                       {hhmm(x.runMinutes)}
                     </div>
                     {(() => {
@@ -330,7 +330,7 @@ export function ReportScreen({
                           ? sumPauseRecordsMinutes(x.schedule.pauseLogs, x.mang)
                           : (x.schedule?.pausedMinutes ?? 0);
                       return (
-                        <p className="text-[9.5px] text-[#6B7280] tabular-nums">
+                        <p className="text-[0.5625rem] sm:text-[0.625rem] text-[#6B7280] tabular-nums leading-snug">
                           {x.schedule?.openTime
                             ? `${x.schedule.openTime}–${x.schedule.closeTime || '…'}`
                             : 'Chưa nhập'}

@@ -238,13 +238,95 @@ export async function exportExcel(opts: {
 /**
  * Chụp khối báo cáo thành ảnh PNG. Điện thoại: mở bảng chia sẻ (chọn Viber).
  * Máy tính: chép vào clipboard để dán vào Viber; không được thì tải ảnh về.
+ *
+ * Trên iOS Safari/WebKit, `html-to-image` sao chép `getComputedStyle().cssText` (gồm cả width/height cố định)
+ * và hay vẽ khung `<foreignObject>` trước khi font tải xong. Hàm này dựng bản sao ngoài màn hình với độ rộng ổn định,
+ * loại bỏ `[data-no-capture]` trước khi đo bố cục, chờ `document.fonts.ready` và chạy một lượt warm-up trên WebKit
+ * để chữ và số không bao giờ bị tràn hoặc chồng đè lên nhau.
  */
 export async function shareReportImage(node: HTMLElement, date: string): Promise<'shared' | 'copied' | 'downloaded'> {
-  const { toBlob } = await import('html-to-image');
-  const blob = await Promise.race([
-    toBlob(node, { pixelRatio: 2, backgroundColor: '#ffffff', filter: (n) => !(n instanceof HTMLElement && n.dataset.noCapture !== undefined) }),
-    new Promise<never>((_, reject) => setTimeout(() => reject(new Error('Chụp ảnh quá lâu, thử lại.')), 20_000)),
-  ]);
+  const { toBlob, getFontEmbedCSS } = await import('html-to-image');
+
+  if (typeof document !== 'undefined' && document.fonts?.ready) {
+    try {
+      await Promise.race([document.fonts.ready, new Promise((r) => setTimeout(r, 3_000))]);
+    } catch {
+      // Tiếp tục chụp kể cả khi fonts.ready lỗi
+    }
+  }
+
+  const rectWidth = Math.round(node.getBoundingClientRect?.().width ?? 0);
+  const viewportWidth = typeof window !== 'undefined' ? window.innerWidth : 0;
+  const captureWidth =
+    viewportWidth >= 640
+      ? Math.max(600, rectWidth + 32)
+      : Math.max(375, viewportWidth > 0 ? Math.min(rectWidth + 24, viewportWidth) : rectWidth + 24);
+
+  // Bọc ngoài với opacity: 0 để không nhấp nháy trên màn hình, trong khi `host` giữ opacity: 1 cho html-to-image
+  const outer = document.createElement('div');
+  outer.style.position = 'fixed';
+  outer.style.top = '0';
+  outer.style.left = '0';
+  outer.style.width = `${captureWidth}px`;
+  outer.style.opacity = '0';
+  outer.style.pointerEvents = 'none';
+  outer.style.zIndex = '-1';
+
+  const host = document.createElement('div');
+  host.style.width = `${captureWidth}px`;
+  host.style.padding = '12px';
+  host.style.backgroundColor = '#ffffff';
+  host.style.boxSizing = 'border-box';
+  host.style.setProperty('-webkit-text-size-adjust', '100%');
+
+  const clone = node.cloneNode(true) as HTMLElement;
+  clone.querySelectorAll('[data-no-capture]').forEach((el) => el.remove());
+  host.appendChild(clone);
+  outer.appendChild(host);
+  document.body.appendChild(outer);
+
+  let blob: Blob | null = null;
+  try {
+    let fontEmbedCSS: string | undefined;
+    try {
+      fontEmbedCSS = await Promise.race([
+        getFontEmbedCSS(host),
+        new Promise<undefined>((r) => setTimeout(() => r(undefined), 5_000)),
+      ]);
+    } catch {
+      fontEmbedCSS = undefined;
+    }
+
+    const captureWidthPx = host.offsetWidth || captureWidth;
+    const captureHeightPx = host.offsetHeight || host.scrollHeight;
+    const captureOptions = {
+      width: captureWidthPx,
+      height: captureHeightPx,
+      pixelRatio: 2,
+      backgroundColor: '#ffffff',
+      ...(fontEmbedCSS ? { fontEmbedCSS } : {}),
+    };
+
+    const ua = typeof navigator !== 'undefined' ? navigator.userAgent : '';
+    const isAppleWebKit =
+      /iPhone|iPad|iPod/i.test(ua) || (/Safari/i.test(ua) && !/Chrome|Chromium|Edg/i.test(ua));
+
+    // Trên iOS/Safari WebKit, lượt vẽ đầu tiên giúp giải mã và nạp sẵn @font-face trong SVG foreignObject
+    if (isAppleWebKit) {
+      await Promise.race([
+        toBlob(host, captureOptions),
+        new Promise<null>((r) => setTimeout(() => r(null), 8_000)),
+      ]).catch(() => null);
+    }
+
+    blob = await Promise.race([
+      toBlob(host, captureOptions),
+      new Promise<never>((_, reject) => setTimeout(() => reject(new Error('Chụp ảnh quá lâu, thử lại.')), 20_000)),
+    ]);
+  } finally {
+    outer.remove();
+  }
+
   if (!blob) throw new Error('Không tạo được ảnh');
   const file = new File([blob], `bao-cao-mang-truot-${date}.png`, { type: 'image/png' });
 

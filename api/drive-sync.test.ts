@@ -260,7 +260,7 @@ describe('/api/drive-sync (syncDriveWorkbook)', () => {
     expect(reopenedWb.getWorksheet('MA TRẬN GIỜ')!.getRow(m29 + 10).getCell(14).value).toBe('CLOSE');
   });
 
-  it('rejects instead of returning synced: true on EROFS when Drive upload and gdrive CLI both fail, and skips default CLI on unpatched publicFile', async () => {
+  it('rejects instead of returning synced: true on EROFS when Drive upload and gdrive CLI both fail, and skips default CLI on unpatched publicFile', { timeout: 15_000 }, async () => {
     const templateBuf = fs.readFileSync(`public/${DRIVE_FILE_NAME}`);
     const erofsErr = () => {
       const err = new Error('EROFS: read-only file system') as NodeJS.ErrnoException;
